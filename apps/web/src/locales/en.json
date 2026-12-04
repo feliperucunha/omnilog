@@ -486,6 +486,8 @@
     "aiUnavailable": "AI is not configured on the server yet.",
     "needsMore": "{{category}} needs more logs",
     "needsMoreBody": "Discover reads a category once it has 10 items. This one has {{count}}.",
+    "generateTitle": "Nothing analyzed yet",
+    "generateBody": "Refresh to build recommendations for {{category}}.",
     "addInLibrary": "Add some in the library",
     "yourTaste": "Your taste",
     "withinCategory": "Inside {{category}}",

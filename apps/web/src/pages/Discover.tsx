@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   DISCOVER_MIN_LOGS,
-  DISCOVER_TASTE_REFRESH_MS,
   MEDIA_TYPES,
   type DiscoverTasteSnapshot,
   type MediaType,
 } from "@geeklogs/shared";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLocale } from "@/contexts/LocaleContext";
 import { usePageTitle } from "@/contexts/PageTitleContext";
@@ -18,12 +18,6 @@ import { ApiError, apiFetch } from "@/lib/api";
 import { itemDetailPath } from "@/lib/itemRoutes";
 import { getStatusLabel } from "@/lib/statusLabel";
 import { cn } from "@/lib/utils";
-
-function isFresh(snapshot: DiscoverTasteSnapshot | null): boolean {
-  if (!snapshot?.refreshedAt) return false;
-  const at = Date.parse(snapshot.refreshedAt);
-  return Number.isFinite(at) && Date.now() - at < DISCOVER_TASTE_REFRESH_MS;
-}
 
 const NEXT_TITLE_KEYS: Record<MediaType, string> = {
   movies: "discover.nextWatch",
@@ -47,6 +41,29 @@ const CHART_COLORS = [
   "#fb7185",
 ];
 
+function DiscoverLoading({ label }: { label: string }) {
+  return (
+    <div
+      className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"
+      role="status"
+      aria-busy="true"
+    >
+      <span className="sr-only">{label}</span>
+      {[0, 1].map((index) => (
+        <Card
+          key={index}
+          className="flex min-w-0 flex-col gap-3 border-[var(--color-surface-border)] bg-[var(--color-dark)] p-4"
+        >
+          <Skeleton className="h-3 w-28" />
+          <Skeleton className="h-4 w-full" />
+          <Skeleton className="h-4 w-5/6" />
+          <Skeleton className="h-4 w-2/3" />
+        </Card>
+      ))}
+    </div>
+  );
+}
+
 export function Discover() {
   const { t, locale } = useLocale();
   const { token } = useAuth();
@@ -59,6 +76,8 @@ export function Discover() {
   const [snapshot, setSnapshot] = useState<DiscoverTasteSnapshot | null>(null);
   const [reading, setReading] = useState(false);
   const [attempted, setAttempted] = useState(false);
+  const [countsLoaded, setCountsLoaded] = useState(false);
+  const autoRefreshRef = useRef(false);
 
   useEffect(() => {
     setPageTitle?.(t("nav.discover"));
@@ -87,9 +106,20 @@ export function Discover() {
 
   useEffect(() => {
     if (!token) return;
+    let cancelled = false;
     void apiFetch<{ data: Record<MediaType, number> }>("/logs/counts")
-      .then((res) => setCounts(res.data ?? {}))
-      .catch(() => setCounts({}));
+      .then((res) => {
+        if (!cancelled) setCounts(res.data ?? {});
+      })
+      .catch(() => {
+        if (!cancelled) setCounts({});
+      })
+      .finally(() => {
+        if (!cancelled) setCountsLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [token]);
 
   const refresh = useCallback(async () => {
@@ -116,14 +146,21 @@ export function Discover() {
   }, [categories, locale, reading, t, token]);
 
   useEffect(() => {
-    if (!token || !attempted || reading || isFresh(snapshot)) return;
+    if (!token || !attempted || reading || autoRefreshRef.current) return;
+    if (snapshot?.refreshedAt) return;
     if (!categories.some((type) => (counts[type] ?? 0) >= DISCOVER_MIN_LOGS)) return;
+    autoRefreshRef.current = true;
     void refresh();
   }, [attempted, categories, counts, reading, refresh, snapshot, token]);
 
-  const locked = isFresh(snapshot);
   const count = counts[selected] ?? 0;
   const ready = count >= DISCOVER_MIN_LOGS;
+  const anyReady = categories.some((type) => (counts[type] ?? 0) >= DISCOVER_MIN_LOGS);
+  const loading =
+    !token ||
+    !attempted ||
+    !countsLoaded ||
+    (anyReady && !snapshot?.refreshedAt && !autoRefreshRef.current);
   const saved = snapshot?.categories[selected];
   const when = snapshot?.refreshedAt
     ? new Date(snapshot.refreshedAt).toLocaleString(locale, {
@@ -161,14 +198,13 @@ export function Discover() {
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-col">
-          <h1 className="text-xl font-semibold text-[var(--color-lightest)]">{t("nav.discover")}</h1>
+        <div className="min-w-0">
           {!reading && snapshot?.refreshedAt ? (
             <span className="text-xs text-[var(--color-light)]">{t("discover.savedShort", { when })}</span>
           ) : null}
         </div>
-        <Button type="button" disabled={locked || reading} onClick={() => void refresh()}>
-          {reading ? t("discover.refreshing") : locked ? t("discover.availableTomorrow") : t("discover.refresh")}
+        <Button type="button" disabled={reading || loading} onClick={() => void refresh()}>
+          {reading ? t("discover.refreshing") : t("discover.refresh")}
         </Button>
       </div>
       <div className="flex gap-2 overflow-x-auto pb-1">
@@ -185,11 +221,14 @@ export function Discover() {
                 : "border-[var(--color-surface-border)] bg-[var(--color-dark)] text-[var(--color-light)]"
             )}
           >
-            {t(`nav.${type}`)} · {counts[type] ?? 0}
+            {t(`nav.${type}`)}
+            {countsLoaded ? ` · ${counts[type] ?? 0}` : ""}
           </button>
         ))}
       </div>
-      {ready && saved ? (
+      {loading ? (
+        <DiscoverLoading label={t("common.loading")} />
+      ) : ready && saved ? (
         <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <Card className="flex min-w-0 flex-col gap-2 border-[var(--color-surface-border)] bg-[var(--color-dark)] p-4">
             <span className="text-xs font-semibold uppercase tracking-wide text-[var(--color-light)]">
@@ -268,6 +307,16 @@ export function Discover() {
       ) : ready && reading ? (
         <Card className="border-[var(--color-surface-border)] bg-[var(--color-dark)] p-4">
           <p className="text-[var(--color-lightest)]">{t("discover.reading")}</p>
+        </Card>
+      ) : ready ? (
+        <Card className="flex flex-col items-start gap-3 border-[var(--color-surface-border)] bg-[var(--color-dark)] p-4">
+          <h2 className="text-lg font-semibold text-[var(--color-lightest)]">{t("discover.generateTitle")}</h2>
+          <p className="text-[var(--color-light)]">
+            {t("discover.generateBody", { category: t(`nav.${selected}`) })}
+          </p>
+          <Button type="button" onClick={() => void refresh()}>
+            {t("discover.refresh")}
+          </Button>
         </Card>
       ) : (
         <Card className="flex flex-col items-start gap-3 border-[var(--color-surface-border)] bg-[var(--color-dark)] p-4">

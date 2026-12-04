@@ -242,22 +242,30 @@ function buildCharts(logs: TasteLog[], mediaType: MediaType): DiscoverTasteChart
 
 function toPromptLog(log: TasteLog): Record<string, unknown> {
   const affinityContext = parseLogAffinityContextJson(log.affinityContext ?? null);
+  const genres = parseGenresJson(log.genres ?? null) ?? parseStringArray(log.genres ?? null);
+  const mechanics = parseMechanicsJson(log.mechanics ?? null) ?? parseStringArray(log.mechanics ?? null);
+  const review = decodeHtmlEntities(log.review ?? "").trim();
   return {
-    title: truncate(log.title, 120),
+    title: decodeHtmlEntities(log.title ?? "").trim(),
     grade: log.grade,
     status: log.status,
-    review: truncate(log.review, 120) || undefined,
-    genres: (parseGenresJson(log.genres ?? null) ?? parseStringArray(log.genres ?? null)).slice(0, 4),
-    mechanics: (parseMechanicsJson(log.mechanics ?? null) ?? parseStringArray(log.mechanics ?? null)).slice(0, 4),
-    affinityContext: affinityContext ? truncate(JSON.stringify(affinityContext), 160) : undefined,
-    own: log.own,
-    wantToBuy: log.wantToBuy,
-    sold: log.sold,
+    review: review || undefined,
+    genres: genres.length > 0 ? genres : undefined,
+    mechanics: mechanics.length > 0 ? mechanics : undefined,
+    affinityContext: affinityContext ?? undefined,
+    own: log.own || undefined,
+    wantToBuy: log.wantToBuy || undefined,
+    sold: log.sold || undefined,
     matchesPlayed: log.matchesPlayed,
-    contentHours: log.contentHours,
-    hoursToBeat: log.hoursToBeat,
-    averageWeight: log.averageWeight,
-    pagesRead: log.pagesRead,
+    contentHours: log.contentHours ?? undefined,
+    hoursToBeat: log.hoursToBeat ?? undefined,
+    averageWeight: log.averageWeight ?? undefined,
+    episode: log.episode ?? undefined,
+    chapter: log.chapter ?? undefined,
+    volume: log.volume ?? undefined,
+    pagesRead: log.pagesRead ?? undefined,
+    startedAt: log.startedAt?.toISOString() ?? undefined,
+    completedAt: log.completedAt?.toISOString() ?? undefined,
   };
 }
 
@@ -280,7 +288,7 @@ async function loadCandidates(
 
   return results
     .filter((item) => !knownIds.has(item.id) && !knownTitles.has(normalizeTitle(item.title)))
-    .slice(0, 16)
+    .slice(0, 32)
     .map((item) => ({
       id: item.id,
       title: truncate(item.title, 300),

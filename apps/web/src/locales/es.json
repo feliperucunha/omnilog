@@ -465,6 +465,8 @@
     "aiUnavailable": "La IA todavía no está configurada en el servidor.",
     "needsMore": "{{category}} necesita más registros",
     "needsMoreBody": "Descubrir lee una categoría a partir de 10 ítems. Esta tiene {{count}}.",
+    "generateTitle": "Aún no hay análisis",
+    "generateBody": "Actualiza para generar recomendaciones de {{category}}.",
     "addInLibrary": "Agregar en la biblioteca",
     "yourTaste": "Tu gusto",
     "withinCategory": "Dentro de {{category}}",

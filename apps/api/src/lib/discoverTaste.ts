@@ -106,7 +106,7 @@ export function buildDiscoverTastePrompt(input: {
     "Each value must be an object with: lines (2-4 short specific insights in the user's language, no markdown), beyond (up to 8 items).",
     "For beyond, choose only titles from that media type's candidates. Copy id and title exactly from the candidate. Write a one-sentence note naming the concrete pattern in the logs that makes it a strong match.",
     "Never invent a title, id, genre, or fact. If candidates are empty, return an empty beyond array.",
-    "The logs array contains every log in that category, not a sample. Use the whole array plus summary, strongestTags, weakestTags, boardGameProfile, grades, statuses, reviews, genres, mechanics, and affinity fields.",
+    "The logs array contains the complete list of logs in that category with full titles, reviews, genres, mechanics and affinity data. Use every log in the array, plus summary, strongestTags, weakestTags, boardGameProfile, grades, statuses and all other fields, to build the taste profile.",
     "Rank beyond items by closest match to highly rated logs and strongestTags. Avoid merely popular titles, avoid patterns found in weakestTags, and make the notes specific instead of generic praise.",
     "Be specific and varied; do not repeat raw database labels when a natural sentence works.",
   ].join("\n");

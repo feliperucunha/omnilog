@@ -2,7 +2,6 @@ import { Router, type Response } from "express";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import {
-  DISCOVER_TASTE_REFRESH_MS,
   DISCOVER_TASTE_VERSION,
   MEDIA_TYPES,
   type BoardGameProvider,
@@ -27,12 +26,6 @@ const tasteBodySchema = z
     mediaTypes: z.array(z.enum(MEDIA_TYPES as unknown as [MediaType, ...MediaType[]])).optional(),
   })
   .default({});
-
-function isFresh(snapshot: DiscoverTasteSnapshot): boolean {
-  if (!snapshot.refreshedAt) return false;
-  const at = Date.parse(snapshot.refreshedAt);
-  return Number.isFinite(at) && Date.now() - at < DISCOVER_TASTE_REFRESH_MS;
-}
 
 async function readSnapshot(userId: string): Promise<DiscoverTasteSnapshot> {
   const row = await prisma.discoverTasteSnapshot.findUnique({ where: { userId } });
@@ -66,11 +59,6 @@ discoverRouter.post("/taste", async (req: AuthenticatedRequest, res: Response): 
     return;
   }
 
-  const existing = await readSnapshot(req.user.userId);
-  if (isFresh(existing)) {
-    res.json(existing);
-    return;
-  }
   if (!isAiConfigured()) {
     res.status(503).json({ error: "AI is not configured on this server", code: "AI_UNAVAILABLE" });
     return;
