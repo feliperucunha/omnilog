@@ -82,7 +82,11 @@ const SelectContent = React.forwardRef<
       {mobileHeader}
       <div className="relative">
         {mobileWheel ? (
-          <div className="pointer-events-none absolute inset-x-4 top-1/2 z-[1] h-11 -translate-y-1/2 rounded-xl border-y border-[var(--color-mid)]/30 bg-[var(--color-mid)]/10" aria-hidden />
+          <>
+            <div className="pointer-events-none absolute inset-x-0 top-0 z-[2] h-10 bg-gradient-to-b from-[var(--color-dark)] to-transparent" aria-hidden />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] h-10 bg-gradient-to-t from-[var(--color-dark)] to-transparent" aria-hidden />
+            <div className="pointer-events-none absolute inset-x-4 top-1/2 z-[1] h-11 -translate-y-1/2 rounded-xl border-y border-[var(--color-mid)]/30 bg-[var(--color-mid)]/10" aria-hidden />
+          </>
         ) : null}
         <SelectPrimitive.Viewport
           ref={viewportRef}
@@ -92,7 +96,7 @@ const SelectContent = React.forwardRef<
             position === "popper" &&
               "min-w-[var(--radix-select-trigger-width)] w-max max-w-[min(calc(100dvw-1rem),36rem)]",
             mobileWheel &&
-              "max-md:relative max-md:!w-full max-md:!min-w-0 max-md:!max-w-none max-md:!max-h-[220px] max-md:snap-y max-md:snap-mandatory max-md:overflow-y-auto max-md:overscroll-y-contain max-md:py-[88px] max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden",
+              "max-md:relative max-md:!w-full max-md:!min-w-0 max-md:!max-w-none max-md:!max-h-[220px] max-md:snap-y max-md:snap-mandatory max-md:overflow-y-auto max-md:overscroll-y-contain max-md:touch-pan-y max-md:py-[88px] max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden",
             viewportClassName
           )}
         >
@@ -130,6 +134,7 @@ const SelectItem = React.forwardRef<React.ComponentRef<typeof SelectPrimitive.It
           "focus:bg-[var(--color-mid)]/40 focus:text-[var(--color-lightest)] active:bg-[var(--color-mid)]/40",
           "data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
           "max-md:h-11 max-md:rounded-lg max-md:px-4 max-md:text-base max-md:snap-center",
+          "max-md:transition-[transform,opacity,background-color] max-md:duration-100 max-md:ease-out",
           wheelDistance === 0 && "max-md:bg-[var(--color-mid)]/10 max-md:font-semibold max-md:text-[var(--color-lightest)]",
           className
         )}
@@ -211,6 +216,11 @@ export function Select({
   const viewportRef = React.useRef<HTMLDivElement | null>(null);
   const didCenterRef = React.useRef(false);
   const skipScrollSelectRef = React.useRef(false);
+  const scrollRafRef = React.useRef<number | null>(null);
+  const lastWheelIndexRef = React.useRef(-1);
+  const wheelMetricsRef = React.useRef<
+    Array<{ index: number; center: number; disabled: boolean }>
+  >([]);
 
   const selectedOption = options.find((opt) => normalize(opt.value) === rootValue);
   const valueSummary = optionAccessibleLabel(selectedOption) ?? placeholder;
@@ -261,12 +271,27 @@ export function Select({
   React.useLayoutEffect(() => {
     if (!open) {
       didCenterRef.current = false;
+      lastWheelIndexRef.current = -1;
+      wheelMetricsRef.current = [];
+      if (scrollRafRef.current != null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
       return;
     }
     if (!isMobile || didCenterRef.current) return;
     const viewport = viewportRef.current;
-    const item = viewport?.querySelectorAll<HTMLElement>("[role=option]")[activeIndex];
-    if (!viewport || !item) return;
+    if (!viewport) return;
+    const items = Array.from(viewport.querySelectorAll<HTMLElement>("[role=option]"));
+    if (items.length === 0) return;
+    wheelMetricsRef.current = items.map((item, index) => ({
+      index,
+      center: item.offsetTop + item.offsetHeight / 2,
+      disabled: item.hasAttribute("data-disabled"),
+    }));
+    const item = items[activeIndex];
+    if (!item) return;
+    lastWheelIndexRef.current = activeIndex;
     skipScrollSelectRef.current = true;
     viewport.scrollTop = item.offsetTop - viewport.clientHeight / 2 + item.offsetHeight / 2;
     window.requestAnimationFrame(() => {
@@ -275,28 +300,50 @@ export function Select({
     didCenterRef.current = true;
   }, [open, isMobile, activeIndex]);
 
+  React.useEffect(
+    () => () => {
+      if (scrollRafRef.current != null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+    },
+    []
+  );
+
   const handleViewportScroll = React.useCallback(
     (event: React.UIEvent<HTMLDivElement>) => {
       if (!isMobile || skipScrollSelectRef.current) return;
       const viewport = event.currentTarget;
-      const items = Array.from(viewport.querySelectorAll<HTMLElement>("[role=option]"));
-      if (items.length === 0) return;
-      const center = viewport.scrollTop + viewport.clientHeight / 2;
-      let closestIndex = -1;
-      let closestDistance = Number.POSITIVE_INFINITY;
-      items.forEach((item, index) => {
-        if (item.hasAttribute("data-disabled")) return;
-        const option = options[index];
-        if (!option) return;
-        const itemCenter = item.offsetTop + item.offsetHeight / 2;
-        const distance = Math.abs(itemCenter - center);
-        if (distance < closestDistance) {
-          closestDistance = distance;
-          closestIndex = index;
+      if (scrollRafRef.current != null) return;
+      scrollRafRef.current = window.requestAnimationFrame(() => {
+        scrollRafRef.current = null;
+        let metrics = wheelMetricsRef.current;
+        if (metrics.length === 0) {
+          const items = Array.from(viewport.querySelectorAll<HTMLElement>("[role=option]"));
+          metrics = items.map((item, index) => ({
+            index,
+            center: item.offsetTop + item.offsetHeight / 2,
+            disabled: item.hasAttribute("data-disabled"),
+          }));
+          wheelMetricsRef.current = metrics;
         }
+        if (metrics.length === 0) return;
+        const center = viewport.scrollTop + viewport.clientHeight / 2;
+        let closestIndex = -1;
+        let closestDistance = Number.POSITIVE_INFINITY;
+        for (const metric of metrics) {
+          if (metric.disabled) continue;
+          const distance = Math.abs(metric.center - center);
+          if (distance < closestDistance) {
+            closestDistance = distance;
+            closestIndex = metric.index;
+          }
+        }
+        if (closestIndex < 0 || closestIndex === lastWheelIndexRef.current) return;
+        lastWheelIndexRef.current = closestIndex;
+        const option = options[closestIndex];
+        if (option) setDraft(normalize(option.value));
       });
-      const option = options[closestIndex];
-      if (option) setDraft(normalize(option.value));
     },
     [isMobile, options, setDraft]
   );

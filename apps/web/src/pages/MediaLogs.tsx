@@ -231,6 +231,17 @@ interface MediaLogsProps {
 
 const DEFAULT_SORT: MediaLogsSort = "dateDesc";
 
+function FilterField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="px-0.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-light)]">
+        {label}
+      </span>
+      {children}
+    </div>
+  );
+}
+
 function LibraryFilterFields({
   statusFilter,
   setStatusFilter,
@@ -246,6 +257,7 @@ function LibraryFilterFields({
   playersFilter,
   setPlayersFilter,
   playersLabel,
+  allLabel,
   sortBy,
   setSortBy,
   sortOptions,
@@ -268,6 +280,7 @@ function LibraryFilterFields({
   playersFilter: string;
   setPlayersFilter: (value: string) => void;
   playersLabel: string;
+  allLabel: string;
   sortBy: MediaLogsSort;
   setSortBy: (value: MediaLogsSort) => void;
   sortOptions: SelectOption[];
@@ -278,50 +291,60 @@ function LibraryFilterFields({
 }) {
   return (
     <div className="flex flex-col gap-3">
-      <Select
-        value={statusFilter}
-        onValueChange={setStatusFilter}
-        options={statusOptions}
-        aria-label={statusLabel}
-        className="w-full min-w-0"
-        triggerClassName="w-full min-w-0 max-w-none"
-      />
-      {showCollection && (
+      <FilterField label={statusLabel}>
         <Select
-          value={collectionFilter}
-          onValueChange={(v) => setCollectionFilter((v as CollectionListFilter) || "")}
-          options={collectionOptions}
-          aria-label={collectionLabel}
+          value={statusFilter}
+          onValueChange={setStatusFilter}
+          options={statusOptions}
+          aria-label={statusLabel}
           className="w-full min-w-0"
           triggerClassName="w-full min-w-0 max-w-none"
         />
+      </FilterField>
+      {showCollection && (
+        <FilterField label={collectionLabel}>
+          <Select
+            value={collectionFilter}
+            onValueChange={(v) => setCollectionFilter((v as CollectionListFilter) || "")}
+            options={collectionOptions}
+            aria-label={collectionLabel}
+            className="w-full min-w-0"
+            triggerClassName="w-full min-w-0 max-w-none"
+          />
+        </FilterField>
       )}
-      <Select
-        value={genreFilter}
-        onValueChange={setGenreFilter}
-        options={genreOptions}
-        aria-label={genreLabel}
-        contentScrollable
-        className="w-full min-w-0"
-        triggerClassName="w-full min-w-0 max-w-none"
-      />
-      {mediaType === "boardgames" && (
-        <PlayersFilterDropdown
-          value={playersFilter}
-          onChange={setPlayersFilter}
-          labelAll={playersLabel}
-          ariaLabel={playersLabel}
-          className="w-full"
+      <FilterField label={genreLabel}>
+        <Select
+          value={genreFilter}
+          onValueChange={setGenreFilter}
+          options={genreOptions}
+          aria-label={genreLabel}
+          contentScrollable
+          className="w-full min-w-0"
+          triggerClassName="w-full min-w-0 max-w-none"
         />
+      </FilterField>
+      {mediaType === "boardgames" && (
+        <FilterField label={playersLabel}>
+          <PlayersFilterDropdown
+            value={playersFilter}
+            onChange={setPlayersFilter}
+            labelAll={allLabel}
+            ariaLabel={playersLabel}
+            className="w-full"
+          />
+        </FilterField>
       )}
-      <Select
-        value={sortBy}
-        onValueChange={(v) => setSortBy(v as MediaLogsSort)}
-        options={sortOptions}
-        aria-label={sortLabel}
-        className="w-full min-w-0"
-        triggerClassName="w-full min-w-0 max-w-none"
-      />
+      <FilterField label={sortLabel}>
+        <Select
+          value={sortBy}
+          onValueChange={(v) => setSortBy(v as MediaLogsSort)}
+          options={sortOptions}
+          aria-label={sortLabel}
+          className="w-full min-w-0"
+          triggerClassName="w-full min-w-0 max-w-none"
+        />
+      </FilterField>
     </div>
   );
 }
@@ -1620,7 +1643,10 @@ export function MediaLogs({
             className="px-4 max-md:pb-[max(7rem,calc(5.5rem+env(safe-area-inset-bottom)))]"
           >
             <div className="flex flex-col gap-3 px-1 pt-4">
-              <h2 className="text-lg font-semibold text-[var(--color-lightest)]">{t("mediaLogs.filters")}</h2>
+              <div className="flex flex-col gap-0.5">
+                <h2 className="text-lg font-semibold text-[var(--color-lightest)]">{t("mediaLogs.filters")}</h2>
+                <p className="text-xs text-[var(--color-light)]">{label}</p>
+              </div>
               <LibraryFilterFields
                 statusFilter={statusFilter}
                 setStatusFilter={setStatusFilter}
@@ -1636,13 +1662,14 @@ export function MediaLogs({
                 playersFilter={playersFilter}
                 setPlayersFilter={setPlayersFilter}
                 playersLabel={t("mediaLogs.filterPlayers")}
+                allLabel={t("mediaLogs.filterAll")}
                 sortBy={sortBy}
                 setSortBy={setSortBy}
                 sortOptions={sortSelectOptions}
                 statusLabel={t("itemReviewForm.status")}
-                collectionLabel={t("mediaLogs.filterCollection")}
+                collectionLabel={t("mediaLogs.filterCollectionLabel")}
                 genreLabel={t("mediaLogs.filterGenre")}
-                sortLabel={t("mediaLogs.sortLabel")}
+                sortLabel={t("mediaLogs.filterSortLabel")}
               />
             </div>
           </DrawerContent>
@@ -1655,6 +1682,7 @@ export function MediaLogs({
           >
             <DialogHeader>
               <DialogTitle className="text-[var(--color-lightest)]">{t("mediaLogs.filters")}</DialogTitle>
+              <p className="text-sm text-[var(--color-light)]">{label}</p>
             </DialogHeader>
             <LibraryFilterFields
               statusFilter={statusFilter}
@@ -1671,13 +1699,14 @@ export function MediaLogs({
               playersFilter={playersFilter}
               setPlayersFilter={setPlayersFilter}
               playersLabel={t("mediaLogs.filterPlayers")}
+              allLabel={t("mediaLogs.filterAll")}
               sortBy={sortBy}
               setSortBy={setSortBy}
               sortOptions={sortSelectOptions}
               statusLabel={t("itemReviewForm.status")}
-              collectionLabel={t("mediaLogs.filterCollection")}
+              collectionLabel={t("mediaLogs.filterCollectionLabel")}
               genreLabel={t("mediaLogs.filterGenre")}
-              sortLabel={t("mediaLogs.sortLabel")}
+              sortLabel={t("mediaLogs.filterSortLabel")}
             />
           </DialogContent>
         </Dialog>

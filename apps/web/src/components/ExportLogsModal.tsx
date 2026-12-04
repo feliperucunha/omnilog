@@ -129,13 +129,13 @@ export function ExportLogsModal({
       {showCollection && (
         <div className="space-y-1.5">
           <Label className="text-sm text-[var(--color-lightest)]">
-            {t("mediaLogs.filterCollection")}
+            {t("mediaLogs.filterCollectionLabel")}
           </Label>
           <Select
             value={collection}
             onValueChange={(v) => setCollection(v as CollectionListFilter)}
             options={collectionOptions}
-            aria-label={t("mediaLogs.filterCollection")}
+            aria-label={t("mediaLogs.filterCollectionLabel")}
           />
         </div>
       )}
