@@ -1,38 +1,13 @@
-import {
-  forwardRef,
-  useCallback,
-  useEffect,
-  useImperativeHandle,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { BoardGameMatch, BoardGameMatchExpansion, Log } from "@geeklogs/shared";
 import {
+  BOARD_GAME_SESSION_DURATION_HOURS,
   DEFAULT_BOARD_GAME_SESSION_DURATION_HOURS,
   boardGameScoreTrend,
   priorRecordedScoreForPlayerInSessions,
   type BoardGameSessionDurationHours,
 } from "@geeklogs/shared";
-import { motion } from "framer-motion";
-import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Switch } from "@/components/ui/switch";
-import { Select } from "@/components/ui/select";
-import { Logo } from "@/components/Logo";
-import { apiFetch, invalidateLogsAndItemsCache } from "@/lib/api";
-import { useLocale, type TFunction } from "@/contexts/LocaleContext";
-import { useMe } from "@/contexts/MeContext";
-import { showErrorToast } from "@/lib/errorToast";
-import { toast } from "sonner";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   Calendar,
   ChevronDown,
@@ -41,30 +16,116 @@ import {
   Dice5,
   Layers,
   Loader2,
+  Minus,
+  Play,
+  Plus,
+  RotateCcw,
+  Share2,
+  Sparkles,
+  Square,
   Trash2,
   Trophy,
-  User,
+  Users,
+  X,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
-import { boardGameSessionDurationLabel, boardGameSessionDurationOptions } from "@/lib/boardGameSessionDuration";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { Logo } from "@/components/Logo";
 import { BoardGameScoreWithTrend } from "@/components/BoardGameScoreWithTrend";
+import { MatchPlayerNameField, PlayerAvatar, avatarColorsForPlayers } from "@/components/BoardGamePlayerBits";
+import { apiFetch, invalidateLogsAndItemsCache } from "@/lib/api";
+import { useLocale, type TFunction } from "@/contexts/LocaleContext";
+import { useMe } from "@/contexts/MeContext";
+import { showErrorToast } from "@/lib/errorToast";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+import { boardGameSessionDurationLabel } from "@/lib/boardGameSessionDuration";
 import { useBoardGameMatchComplete } from "@/contexts/BoardGameMatchCompleteContext";
 import { boardGameMatchCompleteStateFromSave } from "@/lib/boardGameMatchComplete";
-
-type PlayerRow = { name: string; score: string; winner: boolean; appUserId?: string | null };
+import { triggerImpact } from "@/lib/capacitorHaptics";
+import {
+  autoWinnerIndexes,
+  clearPlayDraft,
+  computeGamePlayStats,
+  formatElapsed,
+  parseScore,
+  playerKey,
+  readLastPlayGroup,
+  readPlayDraft,
+  roundsTotal,
+  snapElapsedToSessionDuration,
+  writeLastPlayGroup,
+  writePlayDraft,
+  type PlayDraft,
+  type PlayDraftPlayer,
+  type PlayIdentity,
+} from "@/lib/boardGamePlay";
 
 type MeUser = NonNullable<ReturnType<typeof useMe>["me"]>["user"];
 
-function buildDefaultPlayers(meUser: MeUser | undefined): PlayerRow[] {
-  const selfName = meUser?.username?.trim() || meUser?.email?.trim() || "";
-  return [
-    { name: selfName, score: "", winner: false, appUserId: meUser?.id ?? null },
-    { name: "", score: "", winner: false, appUserId: null },
-  ];
+/** Log fields the share card needs when sharing a past play. */
+export type BoardGameShareContext = {
+  title: string;
+  image: string | null;
+  grade: number | null;
+  matchesPlayed: number | null;
+};
+
+const MAX_PLAYERS = 16;
+const MAX_RECENT_CHIPS = 10;
+
+function selfIdentity(meUser: MeUser | undefined): PlayIdentity {
+  return { name: meUser?.username?.trim() || meUser?.email?.trim() || "", appUserId: meUser?.id ?? null };
 }
 
-/** Oldest session first — used to compare scores across prior plays of this game. */
-function sortBoardGameMatchesChronologicalAsc(list: BoardGameMatch[]): BoardGameMatch[] {
+function emptyPlayer(identity: PlayIdentity = { name: "", appUserId: null }, roundCount = 1): PlayDraftPlayer {
+  return { ...identity, score: "", rounds: Array.from({ length: roundCount }, () => ""), winner: false };
+}
+
+function todayDateInput(offsetDays = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function dateInputToIso(yyyyMmDd: string): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(yyyyMmDd.trim());
+  if (!m) return null;
+  const y = parseInt(m[1], 10);
+  const mo = parseInt(m[2], 10);
+  const d = parseInt(m[3], 10);
+  const dt = new Date(y, mo - 1, d, 12, 0, 0, 0);
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null;
+  return dt.toISOString();
+}
+
+function defaultDraft(meUser: MeUser | undefined, lineup?: readonly PlayIdentity[]): PlayDraft {
+  const self = selfIdentity(meUser);
+  const others = (lineup ?? []).filter((p) => p.name.trim() && playerKey(p) !== playerKey(self));
+  return {
+    playedDate: todayDateInput(),
+    durationHours: DEFAULT_BOARD_GAME_SESSION_DURATION_HOURS,
+    players:
+      others.length > 0
+        ? [emptyPlayer(self), ...others.slice(0, MAX_PLAYERS - 1).map((p) => emptyPlayer(p))]
+        : [emptyPlayer(self), emptyPlayer()],
+    notes: "",
+    expansionIds: [],
+    roundsMode: false,
+    roundCount: 3,
+    lowestWins: false,
+    manualWinners: false,
+    liveStartedAt: null,
+  };
+}
+
+function sortChronologicalAsc(list: BoardGameMatch[]): BoardGameMatch[] {
   return [...list].sort((a, b) => {
     const ta = Date.parse(a.playedAt);
     const tb = Date.parse(b.playedAt);
@@ -76,547 +137,872 @@ function sortBoardGameMatchesChronologicalAsc(list: BoardGameMatch[]): BoardGame
   });
 }
 
-function todayDateInput(): string {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+function formatHours(hours: number, t: TFunction): string {
+  const h = Math.floor(hours);
+  const m = Math.round((hours - h) * 60);
+  if (h > 0 && m > 0) return t("boardGameMatches.hoursMinutes", { h: String(h), m: String(m) });
+  if (h > 0) return t("boardGameMatches.hoursOnly", { h: String(h) });
+  return t("boardGameMatches.minutesOnly", { m: String(m) });
 }
 
-function isTodayDateInput(yyyyMmDd: string): boolean {
-  return yyyyMmDd === todayDateInput();
+function formatScoreNumber(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
 
-function dateInputToIso(yyyyMmDd: string): string | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(yyyyMmDd.trim());
-  if (!m) return null;
-  const y = parseInt(m[1], 10);
-  const mo = parseInt(m[2], 10);
-  const d = parseInt(m[3], 10);
-  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
-  const dt = new Date(y, mo - 1, d, 12, 0, 0, 0);
-  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null;
-  return dt.toISOString();
-}
+const chipClass =
+  "relative inline-flex h-10 min-w-0 items-center gap-2 rounded-full border border-[var(--color-surface-border)] bg-[var(--color-dark)] px-3.5 text-sm font-medium text-[var(--color-lightest)] transition-colors hover:bg-[var(--color-mid)]/20";
 
-function initialsFromName(name: string): string {
-  const t = name.trim();
-  if (!t) return "?";
-  const parts = t.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) {
-    const a = parts[0]![0] ?? "";
-    const b = parts[parts.length - 1]![0] ?? "";
-    return (a + b).toUpperCase() || "?";
-  }
-  return t.slice(0, 2).toUpperCase() || "?";
-}
-
-type AvatarColor = { backgroundColor: string; color: string };
-
-const AVATAR_COLORS: AvatarColor[] = [
-  { backgroundColor: "#3b82f6", color: "#ffffff" },
-  { backgroundColor: "#ef4444", color: "#ffffff" },
-  { backgroundColor: "#16a34a", color: "#ffffff" },
-  { backgroundColor: "#facc15", color: "#422006" },
-  { backgroundColor: "#f97316", color: "#ffffff" },
-  { backgroundColor: "#8b5cf6", color: "#ffffff" },
-  { backgroundColor: "#0891b2", color: "#ffffff" },
-  { backgroundColor: "#ec4899", color: "#ffffff" },
-  { backgroundColor: "#65a30d", color: "#ffffff" },
-  { backgroundColor: "#d946ef", color: "#ffffff" },
-  { backgroundColor: "#0d9488", color: "#ffffff" },
-  { backgroundColor: "#e11d48", color: "#ffffff" },
-];
-
-function avatarColorForIndex(index: number): AvatarColor {
-  if (index < AVATAR_COLORS.length) return AVATAR_COLORS[index]!;
-  const hue = (index * 137.508) % 360;
-  return { backgroundColor: `hsl(${hue} 70% 45%)`, color: "#ffffff" };
-}
-
-function avatarColorsForPlayers(players: ReadonlyArray<{ name: string; appUserId?: string | null }>): AvatarColor[] {
-  const used = new Set<number>();
-  return players.map((player) => {
-    const seed = (player.appUserId || player.name).trim().toLowerCase() || player.name || "?";
-    let hash = 0;
-    for (let i = 0; i < seed.length; i += 1) {
-      hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
-    }
-    let index = hash % AVATAR_COLORS.length;
-    while (used.has(index)) index += 1;
-    used.add(index);
-    return avatarColorForIndex(index);
-  });
-}
-
-function PlayerAvatar({
-  name,
-  color,
-  size = "md",
-  winner,
-  className,
+/** Scrollable sheet/inline form to log one play: players, scores, winner, time. */
+function BoardGamePlayForm({
+  logId,
+  onEnsureLog,
+  onLogUpdated,
+  onMatchCreated,
+  onCancel,
+  initialLineup,
 }: {
-  name: string;
-  color: AvatarColor;
-  size?: "sm" | "md" | "lg";
-  winner?: boolean;
-  className?: string;
+  logId: string | null;
+  onEnsureLog?: () => Promise<string>;
+  onLogUpdated: (log: Log) => void;
+  onMatchCreated: (match: BoardGameMatch, log: Log) => void;
+  onCancel?: () => void;
+  /** Players to start with (e.g. a rematch); ignored when a saved draft is restored. */
+  initialLineup?: readonly PlayIdentity[];
 }) {
-  const initials = initialsFromName(name);
-  const sizeClass =
-    size === "sm" ? "h-9 w-9 text-[11px]" : size === "lg" ? "h-12 w-12 text-base" : "h-9 w-9 text-[11px]";
+  const { t, locale } = useLocale();
+  const { me } = useMe();
+  const meUser = me?.user;
+  const { showBoardGameMatchComplete } = useBoardGameMatchComplete();
 
-  return (
-    <div className={cn("relative inline-flex shrink-0", className)}>
-      <div
-        className={cn(
-          "flex items-center justify-center rounded-full font-semibold",
-          sizeClass,
-          winner && "ring-2 ring-[var(--btn-gradient-start)]",
-        )}
-        style={color}
-        aria-hidden
-      >
-        {initials}
-      </div>
-      {winner && (
-        <Crown
-          className="absolute -top-2 left-1/2 h-4 w-4 -translate-x-1/2 text-amber-400 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]"
-          aria-hidden
-        />
-      )}
-    </div>
+  const [restored] = useState(() => readPlayDraft(logId));
+  const [draft, setDraft] = useState<PlayDraft>(() => restored ?? defaultDraft(meUser, initialLineup));
+  const [dirty, setDirty] = useState(() => restored == null && Boolean(initialLineup?.length));
+  const [showRestoredNote, setShowRestoredNote] = useState(restored != null);
+  const [detailsOpen, setDetailsOpen] = useState(
+    () => Boolean(restored && (restored.notes.trim() || restored.expansionIds.length > 0)),
   );
-}
+  const [savingAction, setSavingAction] = useState<"save" | "share" | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [availableExpansions, setAvailableExpansions] = useState<BoardGameMatchExpansion[]>([]);
+  const [recentOpponents, setRecentOpponents] = useState<PlayIdentity[]>([]);
+  const [lastGroup] = useState<PlayIdentity[]>(() => readLastPlayGroup());
 
-function MatchPlayerNameField({
-  value,
-  appUserId,
-  onChange,
-  excludeUserId,
-  t,
-}: {
-  value: string;
-  appUserId?: string | null;
-  onChange: (next: { name: string; appUserId?: string | null }) => void;
-  excludeUserId?: string;
-  t: TFunction;
-}) {
-  const [open, setOpen] = useState(false);
-  const [debounced, setDebounced] = useState(value);
-  const [loading, setLoading] = useState(false);
-  const [appHits, setAppHits] = useState<{ id: string; username?: string }[]>([]);
-  const [customHits, setCustomHits] = useState<{ id: string; label: string }[]>([]);
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const fetchGen = useRef(0);
-
-  useEffect(() => {
-    const h = setTimeout(() => setDebounced(value), 220);
-    return () => clearTimeout(h);
-  }, [value]);
-
-  useEffect(() => {
-    function onDocMouseDown(e: MouseEvent) {
-      const el = wrapRef.current;
-      if (!el || el.contains(e.target as Node)) return;
-      setOpen(false);
-    }
-    document.addEventListener("mousedown", onDocMouseDown);
-    return () => document.removeEventListener("mousedown", onDocMouseDown);
+  const update = useCallback((fn: (d: PlayDraft) => PlayDraft) => {
+    setDirty(true);
+    setDraft(fn);
   }, []);
 
   useEffect(() => {
-    if (!open) return;
-    const q = debounced.trim();
-    const gen = ++fetchGen.current;
-    setLoading(true);
-    void (async () => {
-      try {
-        const customPath = q
-          ? `/me/board-game-custom-opponents?q=${encodeURIComponent(q)}`
-          : "/me/board-game-custom-opponents";
-        const [customRes, userRes] = await Promise.all([
-          apiFetch<{ data: { id: string; label: string }[] }>(customPath),
-          q.length >= 1
-            ? apiFetch<{ users: { id: string; username?: string }[] }>(`/search/users?q=${encodeURIComponent(q)}`)
-            : Promise.resolve({ users: [] as { id: string; username?: string }[] }),
-        ]);
-        if (gen !== fetchGen.current) return;
-        setCustomHits(customRes.data ?? []);
-        const users = (userRes.users ?? []).filter((u) => u.id !== excludeUserId && u.username);
-        setAppHits(users);
-      } catch {
-        if (gen !== fetchGen.current) return;
-        setCustomHits([]);
-        setAppHits([]);
-      } finally {
-        if (gen === fetchGen.current) setLoading(false);
-      }
-    })();
-  }, [open, debounced, excludeUserId]);
-
-  const trimmed = value.trim();
-  const showSuggestions = open && (loading || appHits.length > 0 || customHits.length > 0 || trimmed.length > 0);
-
-  return (
-    <div ref={wrapRef} className="relative min-w-0">
-      <Input
-        placeholder={t("boardGameMatches.playerName")}
-        value={value}
-        onChange={(e) => onChange({ name: e.target.value, appUserId: null })}
-        onFocus={() => setOpen(true)}
-        autoComplete="off"
-        aria-autocomplete="list"
-        aria-expanded={showSuggestions}
-        className="rounded-[10px] border-[var(--color-surface-border)] bg-[var(--color-dark)]"
-        aria-label={t("boardGameMatches.playerName")}
-      />
-      {showSuggestions && (
-        <div
-          role="listbox"
-          className="absolute z-50 mt-1 max-h-56 w-full overflow-y-auto rounded-xl border border-[var(--color-mid)]/35 bg-[var(--color-darkest)] py-1 shadow-xl ring-1 ring-black/20"
-        >
-          {loading && (
-            <div className="flex items-center justify-center gap-2 px-3 py-2.5 text-xs text-[var(--color-light)]">
-              <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" aria-hidden />
-            </div>
-          )}
-          {!loading && appHits.length > 0 && (
-            <div className="px-2 pt-1">
-              <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--color-light)]/80">
-                {t("boardGameMatches.suggestionsAppMembers")}
-              </p>
-              {appHits.map((u) => (
-                <button
-                  key={u.id}
-                  type="button"
-                  role="option"
-                  className={cn(
-                    "flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm text-[var(--color-lightest)] hover:bg-[var(--color-mid)]/20",
-                    appUserId === u.id && "bg-[var(--color-mid)]/15 ring-1 ring-[var(--btn-gradient-start)]/25"
-                  )}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    onChange({ name: u.username ?? "", appUserId: u.id });
-                    setOpen(false);
-                  }}
-                >
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-mid)]/25 p-1 ring-1 ring-[var(--color-mid)]/30">
-                    <Logo className="h-5 w-5 object-contain" alt="" />
-                  </span>
-                  <span className="min-w-0 truncate font-medium">{u.username}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {!loading && customHits.length > 0 && (
-            <div className="px-2 pt-1">
-              <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--color-light)]/80">
-                {t("boardGameMatches.suggestionsSavedNames")}
-              </p>
-              {customHits.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  role="option"
-                  className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm text-[var(--color-lightest)] hover:bg-[var(--color-mid)]/20"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    onChange({ name: c.label, appUserId: null });
-                    setOpen(false);
-                  }}
-                >
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-mid)]/20 text-[var(--color-light)] ring-1 ring-[var(--color-mid)]/25">
-                    <User className="h-4 w-4" aria-hidden />
-                  </span>
-                  <span className="min-w-0 truncate font-medium">{c.label}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {trimmed.length > 0 && (
-            <div className="border-t border-[var(--color-mid)]/20 px-2 py-1">
-              <button
-                type="button"
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs text-[var(--color-light)] hover:bg-[var(--color-mid)]/15 hover:text-[var(--color-lightest)]"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  onChange({ name: trimmed, appUserId: null });
-                  setOpen(false);
-                }}
-              >
-                {t("boardGameMatches.useTypedAsCustom", { name: trimmed })}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-export type BoardGameMatchesSectionHandle = {
-  saveNewMatch: () => Promise<boolean>;
-  saveNewMatchAndShowBanner: () => Promise<boolean>;
-};
-
-export const BoardGameMatchesSection = forwardRef<
-  BoardGameMatchesSectionHandle,
-  {
-    /** When null, only the new-match form is shown until `onEnsureLog` creates a log. */
-    logId: string | null;
-    onLogUpdated: (log: Log) => void;
-    /** Creates a board-game log when saving the first match without an existing review. */
-    onEnsureLog?: () => Promise<string>;
-    /** When true, hide the section save button (parent provides one). */
-    embedded?: boolean;
-    /** Session form only. Play history stays on the item Matches tab. */
-    sessionOnly?: boolean;
-    /** Called after a match is saved (e.g. close drawer/modal). */
-    onMatchSaved?: (log: Log) => void;
-  }
->(function BoardGameMatchesSection(
-  { logId, onLogUpdated, onEnsureLog, embedded = false, sessionOnly = false, onMatchSaved },
-  ref,
-) {
-  const { t, locale } = useLocale();
-  const { me } = useMe();
-  const { showBoardGameMatchComplete } = useBoardGameMatchComplete();
-  const meUser = me?.user;
-  const [matches, setMatches] = useState<BoardGameMatch[]>([]);
-  const [loadingList, setLoadingList] = useState(true);
-  const [playedDate, setPlayedDate] = useState(todayDateInput);
-  const [sessionDurationHours, setSessionDurationHours] = useState<BoardGameSessionDurationHours>(
-    DEFAULT_BOARD_GAME_SESSION_DURATION_HOURS
-  );
-  const [players, setPlayers] = useState<PlayerRow[]>(() => buildDefaultPlayers(undefined));
-  const [notes, setNotes] = useState("");
-  const [availableExpansions, setAvailableExpansions] = useState<BoardGameMatchExpansion[]>([]);
-  const [loadingExpansions, setLoadingExpansions] = useState(Boolean(logId));
-  const [selectedExpansionIds, setSelectedExpansionIds] = useState<string[]>([]);
-  const [savingAction, setSavingAction] = useState<"match" | "banner" | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [deleteConfirmMatchId, setDeleteConfirmMatchId] = useState<string | null>(null);
-  const playedDateInputRef = useRef<HTMLInputElement>(null);
-  const isPlayedToday = isTodayDateInput(playedDate);
-
-  const matchesChronologicalAsc = useMemo(() => sortBoardGameMatchesChronologicalAsc(matches), [matches]);
-  const playerAvatarColors = useMemo(() => avatarColorsForPlayers(players), [players]);
-
-  useEffect(() => {
     if (!meUser?.id) return;
-    setPlayers((prev) => {
-      const first = prev[0];
-      if (first?.appUserId === meUser.id && first.name.trim()) return prev;
-      if (first?.name.trim() || first?.appUserId) return prev;
-      const defaults = buildDefaultPlayers(meUser);
-      return [defaults[0]!, ...prev.slice(1)];
+    setDraft((prev) => {
+      const first = prev.players[0];
+      if (!first || first.name.trim() || first.appUserId) return prev;
+      return { ...prev, players: [{ ...first, ...selfIdentity(meUser) }, ...prev.players.slice(1)] };
     });
-  }, [meUser?.id, meUser?.username, meUser?.email]);
-
-  const loadMatches = useCallback(() => {
-    if (sessionOnly || !logId) {
-      setMatches([]);
-      setLoadingList(false);
-      return;
-    }
-    setLoadingList(true);
-    apiFetch<{ data: BoardGameMatch[] }>(`/logs/${logId}/board-game-matches`)
-      .then((res) => setMatches(res.data ?? []))
-      .catch(() => setMatches([]))
-      .finally(() => setLoadingList(false));
-  }, [logId, sessionOnly]);
+  }, [meUser]);
 
   useEffect(() => {
-    loadMatches();
-  }, [loadMatches]);
+    if (dirty) writePlayDraft(logId, draft);
+  }, [dirty, draft, logId]);
+
+  useEffect(() => {
+    if (draft.liveStartedAt == null) return;
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [draft.liveStartedAt]);
+
+  useEffect(() => {
+    let active = true;
+    apiFetch<{ data: { id: string; label: string }[] }>("/me/board-game-custom-opponents")
+      .then((res) => {
+        if (active) setRecentOpponents((res.data ?? []).map((o) => ({ name: o.label, appUserId: null })));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!logId) {
       setAvailableExpansions([]);
-      setLoadingExpansions(false);
-      setSelectedExpansionIds([]);
       return;
     }
     let active = true;
-    setLoadingExpansions(true);
     apiFetch<{ data: BoardGameMatchExpansion[] }>(`/logs/${logId}/board-game-expansions`)
       .then((res) => {
-        if (!active) return;
-        const list = res.data ?? [];
-        setAvailableExpansions(list);
-        setSelectedExpansionIds((prev) => prev.filter((id) => list.some((exp) => exp.id === id)));
+        if (active) setAvailableExpansions(res.data ?? []);
       })
       .catch(() => {
-        if (!active) return;
-        setAvailableExpansions([]);
-        setSelectedExpansionIds([]);
-      })
-      .finally(() => {
-        if (active) setLoadingExpansions(false);
+        if (active) setAvailableExpansions([]);
       });
     return () => {
       active = false;
     };
   }, [logId]);
 
-  const resetForm = useCallback(() => {
-    setPlayedDate(todayDateInput());
-    setSessionDurationHours(DEFAULT_BOARD_GAME_SESSION_DURATION_HOURS);
-    setPlayers(buildDefaultPlayers(meUser));
-    setNotes("");
-    setSelectedExpansionIds([]);
-  }, [meUser]);
+  const players = draft.players;
+  const avatarColors = useMemo(() => avatarColorsForPlayers(players), [players]);
+  const scores = useMemo(
+    () => players.map((p) => (draft.roundsMode ? roundsTotal(p.rounds) : parseScore(p.score))),
+    [players, draft.roundsMode],
+  );
+  const autoWinners = useMemo(() => autoWinnerIndexes(scores, draft.lowestWins), [scores, draft.lowestWins]);
+  const winnerFlags = useMemo(
+    () => players.map((p, i) => (draft.manualWinners ? p.winner : autoWinners.includes(i))),
+    [players, draft.manualWinners, autoWinners],
+  );
+  const hasAnyScore = scores.some((s) => s != null);
 
-  const submitNewMatch = useCallback(
-    async (
-      iso: string,
-      durationHours: BoardGameSessionDurationHours,
-      playersPayload: Array<{ name: string; score: number | null; winner: boolean; appUserId?: string }>,
-      matchNotes: string | null,
-      expansions: BoardGameMatchExpansion[],
-      options?: { resetAfter?: boolean; showBanner?: boolean; action?: "match" | "banner" },
-    ): Promise<boolean> => {
-      setSavingAction(options?.action ?? "match");
-      try {
-        let targetLogId = logId;
-        if (!targetLogId) {
-          if (!onEnsureLog) {
-            toast.error(t("boardGameMatches.needLogFirst"));
-            return false;
-          }
-          targetLogId = await onEnsureLog();
-        }
-        const res = await apiFetch<{ match: BoardGameMatch; log: Log }>(`/logs/${targetLogId}/board-game-matches`, {
-          method: "POST",
-          body: JSON.stringify({
-            playedAt: iso,
-            durationHours,
-            players: playersPayload.map((p) => ({
-              name: p.name,
-              score: p.score,
-              winner: p.winner,
-              ...(p.appUserId ? { appUserId: p.appUserId } : {}),
-            })),
-            notes: matchNotes,
-            expansions,
-          }),
-        });
-        invalidateLogsAndItemsCache();
-        onLogUpdated(res.log);
-        setMatches((prev) => [res.match, ...prev]);
-        if (options?.resetAfter) resetForm();
-        onMatchSaved?.(res.log);
-        if (options?.showBanner) {
-          showBoardGameMatchComplete(boardGameMatchCompleteStateFromSave(res.log, res.match));
-        }
-        toast.success(t("boardGameMatches.saved"));
-        return true;
-      } catch (err) {
-        showErrorToast(t, "E013", { originalError: err });
-        return false;
-      } finally {
-        setSavingAction(null);
-      }
-    },
-    [logId, onEnsureLog, onLogUpdated, onMatchSaved, resetForm, showBoardGameMatchComplete, t],
+  const selfKey = playerKey(selfIdentity(meUser));
+  const presentKeys = useMemo(
+    () => new Set(players.filter((p) => p.name.trim()).map((p) => playerKey(p))),
+    [players],
   );
 
-  const validateAndBuildPlayers = useCallback(() => {
-    const iso = dateInputToIso(playedDate);
+  const recentChips = useMemo(() => {
+    const seen = new Set<string>([selfKey]);
+    const out: PlayIdentity[] = [];
+    for (const p of [...lastGroup, ...recentOpponents]) {
+      const key = playerKey(p);
+      if (seen.has(key) || !p.name.trim()) continue;
+      seen.add(key);
+      out.push(p);
+      if (out.length >= MAX_RECENT_CHIPS) break;
+    }
+    return out;
+  }, [lastGroup, recentOpponents, selfKey]);
+
+  const lastGroupDiffers =
+    lastGroup.length >= 2 &&
+    (lastGroup.length !== presentKeys.size || lastGroup.some((p) => !presentKeys.has(playerKey(p))));
+
+  const togglePlayerChip = (identity: PlayIdentity) => {
+    const key = playerKey(identity);
+    update((d) => {
+      const idx = d.players.findIndex((p) => p.name.trim() && playerKey(p) === key);
+      if (idx > 0) return { ...d, players: d.players.filter((_, i) => i !== idx) };
+      if (idx === 0) return d;
+      const emptyIdx = d.players.findIndex((p, i) => i > 0 && !p.name.trim());
+      const row = emptyPlayer(identity, d.roundCount);
+      if (emptyIdx >= 0) return { ...d, players: d.players.map((p, i) => (i === emptyIdx ? row : p)) };
+      if (d.players.length >= MAX_PLAYERS) return d;
+      return { ...d, players: [...d.players, row] };
+    });
+    triggerImpact("light");
+  };
+
+  const applyLastGroup = () => {
+    update((d) => {
+      const self = selfIdentity(meUser);
+      const others = lastGroup.filter((p) => playerKey(p) !== playerKey(self));
+      return {
+        ...d,
+        players: [emptyPlayer(self, d.roundCount), ...others.map((p) => emptyPlayer(p, d.roundCount))].slice(0, MAX_PLAYERS),
+        manualWinners: false,
+      };
+    });
+    triggerImpact("light");
+  };
+
+  const setPlayer = (index: number, patch: Partial<PlayDraftPlayer>) => {
+    update((d) => ({ ...d, players: d.players.map((p, i) => (i === index ? { ...p, ...patch } : p)) }));
+  };
+
+  const toggleWinner = (index: number) => {
+    update((d) => ({
+      ...d,
+      manualWinners: true,
+      players: d.players.map((p, i) => ({ ...p, winner: i === index ? !winnerFlags[i] : winnerFlags[i]! })),
+    }));
+    triggerImpact("light");
+  };
+
+  const setRoundCount = (count: number) => {
+    update((d) => ({
+      ...d,
+      roundCount: count,
+      players: d.players.map((p) => ({
+        ...p,
+        rounds: Array.from({ length: count }, (_, r) => p.rounds[r] ?? ""),
+      })),
+    }));
+  };
+
+  const startLive = () => {
+    update((d) => ({ ...d, liveStartedAt: Date.now(), playedDate: todayDateInput() }));
+    setNow(Date.now());
+    triggerImpact("medium");
+  };
+
+  const stopLive = () => {
+    update((d) => ({
+      ...d,
+      durationHours: d.liveStartedAt != null ? snapElapsedToSessionDuration(Date.now() - d.liveStartedAt) : d.durationHours,
+      liveStartedAt: null,
+    }));
+  };
+
+  const discardDraft = () => {
+    clearPlayDraft(logId);
+    setDraft(defaultDraft(meUser));
+    setDirty(false);
+    setShowRestoredNote(false);
+    setDetailsOpen(false);
+  };
+
+  const dateLabel = (() => {
+    if (draft.playedDate === todayDateInput()) return t("boardGameMatches.today");
+    if (draft.playedDate === todayDateInput(-1)) return t("boardGameMatches.yesterday");
+    const iso = dateInputToIso(draft.playedDate);
+    return iso
+      ? new Date(iso).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" })
+      : draft.playedDate;
+  })();
+
+  const live = draft.liveStartedAt != null;
+  const elapsedMs = live ? now - draft.liveStartedAt! : 0;
+
+  const save = async (share: boolean) => {
+    const iso = dateInputToIso(draft.playedDate);
     if (!iso) {
       toast.error(t("boardGameMatches.invalidDate"));
-      return null;
+      return;
     }
-    const trimmed = players.map((p) => ({
-      name: p.name.trim(),
-      score: p.score.trim() === "" ? null : Number(p.score),
-      winner: p.winner,
-      appUserId: p.appUserId?.trim() ? p.appUserId.trim() : undefined,
-    }));
-    const withNames = trimmed.filter((p) => p.name.length > 0);
-    if (withNames.length === 0) {
+    const rows = players
+      .map((p, i) => ({
+        name: p.name.trim(),
+        score: scores[i] ?? null,
+        winner: winnerFlags[i] ?? false,
+        appUserId: p.appUserId?.trim() || undefined,
+        rawScore: draft.roundsMode ? "" : p.score.trim(),
+      }))
+      .filter((p) => p.name.length > 0);
+    if (rows.length === 0) {
       toast.error(t("boardGameMatches.needPlayerName"));
-      return null;
+      return;
     }
-    for (const p of withNames) {
-      if (p.score != null && !Number.isFinite(p.score)) {
-        toast.error(t("boardGameMatches.invalidScore"));
-        return null;
-      }
+    if (rows.some((p) => p.rawScore !== "" && p.score == null)) {
+      toast.error(t("boardGameMatches.invalidScore"));
+      return;
     }
-    return { iso, withNames };
-  }, [playedDate, players, t]);
-
-  const selectedExpansions = useMemo(
-    () => availableExpansions.filter((exp) => selectedExpansionIds.includes(exp.id)),
-    [availableExpansions, selectedExpansionIds]
-  );
-
-  const handleSaveNew = useCallback(async (): Promise<boolean> => {
-    const validated = validateAndBuildPlayers();
-    if (!validated) return false;
-    return submitNewMatch(
-      validated.iso,
-      sessionDurationHours,
-      validated.withNames.map((p) => ({
-        name: p.name,
-        score: p.score,
-        winner: p.winner,
-        appUserId: p.appUserId,
-      })),
-      notes.trim() || null,
-      selectedExpansions,
-      { resetAfter: true, action: "match" },
-    );
-  }, [notes, selectedExpansions, sessionDurationHours, submitNewMatch, validateAndBuildPlayers]);
-
-  const handleSaveNewAndShowBanner = useCallback(async (): Promise<boolean> => {
-    const validated = validateAndBuildPlayers();
-    if (!validated) return false;
-    return submitNewMatch(
-      validated.iso,
-      sessionDurationHours,
-      validated.withNames.map((p) => ({
-        name: p.name,
-        score: p.score,
-        winner: p.winner,
-        appUserId: p.appUserId,
-      })),
-      notes.trim() || null,
-      selectedExpansions,
-      { resetAfter: true, showBanner: true, action: "banner" },
-    );
-  }, [notes, selectedExpansions, sessionDurationHours, submitNewMatch, validateAndBuildPlayers]);
-
-  useImperativeHandle(
-    ref,
-    () => ({ saveNewMatch: handleSaveNew, saveNewMatchAndShowBanner: handleSaveNewAndShowBanner }),
-    [handleSaveNew, handleSaveNewAndShowBanner],
-  );
-
-  const performDeleteMatch = useCallback(
-    async (matchId: string) => {
-      if (!logId) return;
-      setDeletingId(matchId);
-      try {
-        const res = await apiFetch<{ log: Log }>(`/logs/${logId}/board-game-matches/${matchId}`, {
-          method: "DELETE",
-        });
-        invalidateLogsAndItemsCache();
-        onLogUpdated(res.log);
-        setMatches((prev) => prev.filter((m) => m.id !== matchId));
-        setDeleteConfirmMatchId(null);
-        toast.success(t("boardGameMatches.deleted"));
-      } catch (err) {
-        showErrorToast(t, "E013", { originalError: err });
-      } finally {
-        setDeletingId(null);
+    const durationHours: BoardGameSessionDurationHours = live
+      ? snapElapsedToSessionDuration(elapsedMs)
+      : draft.durationHours;
+    setSavingAction(share ? "share" : "save");
+    try {
+      let targetLogId = logId;
+      if (!targetLogId) {
+        if (!onEnsureLog) {
+          toast.error(t("boardGameMatches.needLogFirst"));
+          return;
+        }
+        targetLogId = await onEnsureLog();
       }
-    },
-    [logId, onLogUpdated, t],
+      const res = await apiFetch<{ match: BoardGameMatch; log: Log }>(`/logs/${targetLogId}/board-game-matches`, {
+        method: "POST",
+        body: JSON.stringify({
+          playedAt: iso,
+          durationHours,
+          players: rows.map((p) => ({
+            name: p.name,
+            score: p.score,
+            winner: p.winner,
+            ...(p.appUserId ? { appUserId: p.appUserId } : {}),
+          })),
+          notes: draft.notes.trim() || null,
+          expansions: availableExpansions.filter((exp) => draft.expansionIds.includes(exp.id)),
+        }),
+      });
+      invalidateLogsAndItemsCache();
+      writeLastPlayGroup(res.match.players);
+      clearPlayDraft(logId);
+      clearPlayDraft(targetLogId);
+      setDraft(defaultDraft(meUser));
+      setDirty(false);
+      triggerImpact("medium");
+      onLogUpdated(res.log);
+      onMatchCreated(res.match, res.log);
+      if (share) showBoardGameMatchComplete(boardGameMatchCompleteStateFromSave(res.log, res.match));
+      toast.success(t("boardGameMatches.saved"));
+    } catch (err) {
+      showErrorToast(t, "E013", { originalError: err });
+    } finally {
+      setSavingAction(null);
+    }
+  };
+
+  return (
+    <div className="flex min-w-0 flex-col gap-5">
+      {showRestoredNote && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--btn-gradient-start)]/30 bg-[var(--btn-gradient-start)]/10 px-3 py-2 text-sm text-[var(--color-lightest)]">
+          <span className="min-w-0">{t("boardGameMatches.draftRestored")}</span>
+          <Button type="button" variant="ghost" size="xs" onClick={discardDraft}>
+            {t("boardGameMatches.discardDraft")}
+          </Button>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <label className={cn(chipClass, live && "pointer-events-none opacity-60")}>
+          <Calendar className="h-4 w-4 shrink-0 text-[var(--color-light)]" aria-hidden />
+          <span className="truncate">{dateLabel}</span>
+          <input
+            type="date"
+            value={draft.playedDate}
+            max={todayDateInput()}
+            onChange={(e) => e.target.value && update((d) => ({ ...d, playedDate: e.target.value }))}
+            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+            aria-label={t("boardGameMatches.playedDate")}
+          />
+        </label>
+        {live ? (
+          <span
+            className={cn(chipClass, "border-emerald-500/40 bg-emerald-500/10 tabular-nums")}
+            role="timer"
+            aria-label={t("boardGameMatches.live")}
+          >
+            <span className="relative flex h-2.5 w-2.5" aria-hidden>
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
+            </span>
+            {formatElapsed(elapsedMs)}
+            <button
+              type="button"
+              onClick={stopLive}
+              className="-mr-1.5 flex h-7 w-7 items-center justify-center rounded-full hover:bg-[var(--color-mid)]/30"
+              aria-label={t("boardGameMatches.stopTimer")}
+            >
+              <Square className="h-3.5 w-3.5" aria-hidden />
+            </button>
+          </span>
+        ) : (
+          <>
+            <label className={chipClass}>
+              <Clock className="h-4 w-4 shrink-0 text-[var(--color-light)]" aria-hidden />
+              <span>{boardGameSessionDurationLabel(draft.durationHours, t)}</span>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--color-light)]" aria-hidden />
+              <select
+                value={String(draft.durationHours)}
+                onChange={(e) =>
+                  update((d) => ({ ...d, durationHours: Number(e.target.value) as BoardGameSessionDurationHours }))
+                }
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                aria-label={t("boardGameMatches.sessionDuration")}
+              >
+                {BOARD_GAME_SESSION_DURATION_HOURS.map((h) => (
+                  <option key={h} value={h}>
+                    {boardGameSessionDurationLabel(h, t)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button type="button" className={chipClass} onClick={startLive}>
+              <Play className="h-4 w-4 shrink-0 fill-emerald-500 text-emerald-500" aria-hidden />
+              {t("boardGameMatches.startTimer")}
+            </button>
+          </>
+        )}
+      </div>
+
+      <section className="flex flex-col gap-3" aria-label={t("boardGameMatches.players")}>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-[13px] font-semibold text-[var(--color-lightest)]">{t("boardGameMatches.players")}</h3>
+          <div
+            className="inline-flex rounded-full border border-[var(--color-surface-border)] p-0.5 text-xs font-medium"
+            role="radiogroup"
+            aria-label={t("boardGameMatches.scoring")}
+          >
+            {([false, true] as const).map((rounds) => (
+              <button
+                key={String(rounds)}
+                type="button"
+                role="radio"
+                aria-checked={draft.roundsMode === rounds}
+                onClick={() => update((d) => ({ ...d, roundsMode: rounds }))}
+                className={cn(
+                  "rounded-full px-3 py-1.5 transition-colors",
+                  draft.roundsMode === rounds
+                    ? "bg-[var(--color-mid)]/50 text-[var(--color-lightest)]"
+                    : "text-[var(--color-light)]",
+                )}
+              >
+                {rounds ? t("boardGameMatches.scoringRounds") : t("boardGameMatches.scoringSimple")}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {(recentChips.length > 0 || lastGroupDiffers) && (
+          <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
+            {lastGroupDiffers && (
+              <button
+                type="button"
+                onClick={applyLastGroup}
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-[var(--btn-gradient-start)]/15 px-3 text-[13px] font-semibold text-[var(--color-lightest)] ring-1 ring-[var(--btn-gradient-start)]/35"
+              >
+                <Users className="h-4 w-4" aria-hidden />
+                {t("boardGameMatches.sameAsLastTime")}
+              </button>
+            )}
+            {recentChips.map((p) => {
+              const active = presentKeys.has(playerKey(p));
+              return (
+                <button
+                  key={playerKey(p)}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => togglePlayerChip(p)}
+                  className={cn(
+                    "inline-flex h-9 max-w-[10rem] shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium ring-1 transition-colors",
+                    active
+                      ? "bg-[var(--color-mid)]/45 text-[var(--color-lightest)] ring-[var(--color-mid)]"
+                      : "bg-transparent text-[var(--color-light)] ring-[var(--color-surface-border)]",
+                  )}
+                >
+                  {active ? <X className="h-3.5 w-3.5 shrink-0" aria-hidden /> : <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+                  <span className="truncate">{p.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <ul className="m-0 flex list-none flex-col gap-2 p-0">
+          {players.map((p, i) => {
+            const isWinner = winnerFlags[i];
+            return (
+              <motion.li
+                key={i}
+                layout="position"
+                className={cn(
+                  "flex min-w-0 items-center gap-2 rounded-2xl border p-2 transition-colors",
+                  isWinner
+                    ? "border-amber-400/45 bg-gradient-to-r from-amber-500/10 to-transparent"
+                    : "border-[var(--color-surface-border)] bg-[var(--color-darkest)]/40",
+                )}
+              >
+                <button
+                  type="button"
+                  onClick={() => toggleWinner(i)}
+                  className="relative shrink-0 rounded-full p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                  aria-pressed={isWinner}
+                  aria-label={t("boardGameMatches.markWinner", { name: p.name || t("boardGameMatches.playerSlot", { n: String(i + 1) }) })}
+                >
+                  <PlayerAvatar name={p.name || "?"} color={avatarColors[i]!} size="sm" winner={isWinner} />
+                  {!isWinner && (
+                    <Crown
+                      className="absolute -top-0.5 left-1/2 h-3.5 w-3.5 -translate-x-1/2 text-[var(--color-light)]/50"
+                      aria-hidden
+                    />
+                  )}
+                  {p.appUserId && (
+                    <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--color-dark)]">
+                      <Logo className="h-3 w-3 object-contain" alt="" />
+                    </span>
+                  )}
+                </button>
+                <div className="min-w-0 flex-1">
+                  <MatchPlayerNameField
+                    value={p.name}
+                    appUserId={p.appUserId}
+                    excludeUserId={i === 0 ? undefined : meUser?.id}
+                    t={t}
+                    onChange={(next) => setPlayer(i, next)}
+                  />
+                </div>
+                {draft.roundsMode ? (
+                  <span className="w-14 shrink-0 text-center text-base font-semibold tabular-nums text-[var(--color-lightest)]">
+                    {scores[i] != null ? formatScoreNumber(scores[i]!) : "–"}
+                  </span>
+                ) : (
+                  <Input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder={t("boardGameMatches.score")}
+                    value={p.score}
+                    onChange={(e) => setPlayer(i, { score: e.target.value })}
+                    className="h-11 w-[4.75rem] shrink-0 rounded-[10px] border-[var(--color-surface-border)] bg-[var(--color-dark)] text-center text-base font-semibold tabular-nums"
+                    aria-label={t("boardGameMatches.score")}
+                  />
+                )}
+                {i > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => update((d) => ({ ...d, players: d.players.filter((_, j) => j !== i) }))}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--color-light)] hover:bg-[var(--color-mid)]/25 hover:text-[var(--color-lightest)]"
+                    aria-label={t("boardGameMatches.removePlayer")}
+                  >
+                    <X className="h-4 w-4" aria-hidden />
+                  </button>
+                ) : (
+                  <span className="w-9 shrink-0" aria-hidden />
+                )}
+              </motion.li>
+            );
+          })}
+        </ul>
+
+        {players.length < MAX_PLAYERS && (
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full border-dashed"
+            onClick={() => update((d) => ({ ...d, players: [...d.players, emptyPlayer(undefined, d.roundCount)] }))}
+          >
+            <Plus aria-hidden />
+            {t("boardGameMatches.addPlayer")}
+          </Button>
+        )}
+
+        {draft.roundsMode && (
+          <div className="flex flex-col gap-2 rounded-2xl border border-[var(--color-surface-border)] bg-[var(--color-darkest)]/40 p-2">
+            <div className="overflow-x-auto">
+              <table className="w-full border-separate border-spacing-1 text-sm">
+                <thead>
+                  <tr>
+                    <th className="w-10" />
+                    {players.map((p, i) => (
+                      <th key={i} className="min-w-[3.5rem] font-normal">
+                        <div className="flex justify-center">
+                          <PlayerAvatar name={p.name || "?"} color={avatarColors[i]!} size="sm" />
+                        </div>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {Array.from({ length: draft.roundCount }, (_, r) => (
+                    <tr key={r}>
+                      <th scope="row" className="text-xs font-medium text-[var(--color-light)]">
+                        {t("boardGameMatches.round", { n: String(r + 1) })}
+                      </th>
+                      {players.map((p, i) => (
+                        <td key={i}>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={p.rounds[r] ?? ""}
+                            onChange={(e) =>
+                              setPlayer(i, {
+                                rounds: Array.from({ length: draft.roundCount }, (_, k) =>
+                                  k === r ? e.target.value : (p.rounds[k] ?? ""),
+                                ),
+                              })
+                            }
+                            className="h-10 w-full min-w-[3.5rem] rounded-[10px] border border-[var(--color-surface-border)] bg-[var(--color-dark)] text-center tabular-nums text-[var(--color-lightest)] outline-none focus:border-[var(--btn-gradient-start)]"
+                            aria-label={t("boardGameMatches.roundCellLabel", {
+                              n: String(r + 1),
+                              name: p.name || t("boardGameMatches.playerSlot", { n: String(i + 1) }),
+                            })}
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <th scope="row" className="text-xs font-semibold text-[var(--color-lightest)]">
+                      {t("boardGameMatches.total")}
+                    </th>
+                    {scores.map((s, i) => (
+                      <td
+                        key={i}
+                        className={cn(
+                          "text-center text-base font-semibold tabular-nums",
+                          winnerFlags[i] ? "text-amber-500" : "text-[var(--color-lightest)]",
+                        )}
+                      >
+                        {s != null ? formatScoreNumber(s) : "–"}
+                      </td>
+                    ))}
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+            <div className="flex gap-2">
+              <Button type="button" variant="ghost" size="sm" className="flex-1" onClick={() => setRoundCount(draft.roundCount + 1)}>
+                <Plus aria-hidden />
+                {t("boardGameMatches.addRound")}
+              </Button>
+              {draft.roundCount > 1 && (
+                <Button type="button" variant="ghost" size="sm" className="flex-1" onClick={() => setRoundCount(draft.roundCount - 1)}>
+                  <Minus aria-hidden />
+                  {t("boardGameMatches.removeRound")}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-xs text-[var(--color-light)]">
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            {draft.manualWinners ? (
+              <button
+                type="button"
+                className="inline-flex items-center gap-1.5 underline-offset-2 hover:text-[var(--color-lightest)] hover:underline"
+                onClick={() => update((d) => ({ ...d, manualWinners: false }))}
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                {t("boardGameMatches.useScoresForWinner")}
+              </button>
+            ) : hasAnyScore ? (
+              <>
+                <Sparkles className="h-3.5 w-3.5 text-amber-500" aria-hidden />
+                {t("boardGameMatches.autoWinner")}
+              </>
+            ) : (
+              <>
+                <Crown className="h-3.5 w-3.5" aria-hidden />
+                {t("boardGameMatches.tapCrownHint")}
+              </>
+            )}
+          </span>
+          <label className="inline-flex shrink-0 items-center gap-2">
+            <Switch
+              checked={draft.lowestWins}
+              onCheckedChange={(v) => update((d) => ({ ...d, lowestWins: v }))}
+              aria-label={t("boardGameMatches.lowestWins")}
+            />
+            {t("boardGameMatches.lowestWins")}
+          </label>
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-[var(--color-surface-border)]">
+        <button
+          type="button"
+          className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-sm font-medium text-[var(--color-lightest)]"
+          onClick={() => setDetailsOpen((o) => !o)}
+          aria-expanded={detailsOpen}
+        >
+          <span className="inline-flex items-center gap-2">
+            <Layers className="h-4 w-4 text-[var(--color-light)]" aria-hidden />
+            {t("boardGameMatches.moreDetails")}
+            {(draft.expansionIds.length > 0 || draft.notes.trim()) && (
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--btn-gradient-start)]" aria-hidden />
+            )}
+          </span>
+          <ChevronDown
+            className={cn("h-4 w-4 text-[var(--color-light)] transition-transform", detailsOpen && "rotate-180")}
+            aria-hidden
+          />
+        </button>
+        <AnimatePresence initial={false}>
+          {detailsOpen && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              className="overflow-hidden"
+            >
+              <div className="flex flex-col gap-4 px-4 pb-4">
+                {availableExpansions.length > 0 && (
+                  <div className="flex flex-col gap-2">
+                    <span className="text-xs font-semibold text-[var(--color-light)]">
+                      {t("boardGameMatches.expansionsLabel")}
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      {availableExpansions.map((exp) => {
+                        const on = draft.expansionIds.includes(exp.id);
+                        return (
+                          <button
+                            key={exp.id}
+                            type="button"
+                            aria-pressed={on}
+                            onClick={() =>
+                              update((d) => ({
+                                ...d,
+                                expansionIds: on ? d.expansionIds.filter((id) => id !== exp.id) : [...d.expansionIds, exp.id],
+                              }))
+                            }
+                            className={cn(
+                              "max-w-full truncate rounded-full px-3 py-1.5 text-[13px] ring-1 transition-colors",
+                              on
+                                ? "bg-[var(--btn-gradient-start)]/20 text-[var(--color-lightest)] ring-[var(--btn-gradient-start)]/50"
+                                : "text-[var(--color-light)] ring-[var(--color-surface-border)]",
+                            )}
+                            title={exp.title}
+                          >
+                            {exp.title}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                <Textarea
+                  value={draft.notes}
+                  onChange={(e) => update((d) => ({ ...d, notes: e.target.value }))}
+                  rows={3}
+                  placeholder={t("boardGameMatches.matchNotesPlaceholder")}
+                  aria-label={t("boardGameMatches.matchNotes")}
+                  className="min-h-20 resize-none rounded-[10px] border-[var(--color-surface-border)] bg-[var(--color-dark)]"
+                />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </section>
+
+      <div className="sticky bottom-0 z-10 -mx-1 flex gap-2 bg-gradient-to-t from-[var(--color-dark)] via-[var(--color-dark)] to-transparent px-1 pb-1 pt-3">
+        {onCancel && (
+          <Button type="button" variant="ghost" disabled={savingAction !== null} onClick={onCancel}>
+            {t("common.cancel")}
+          </Button>
+        )}
+        <Button type="button" className="flex-1" disabled={savingAction !== null} onClick={() => void save(false)}>
+          {savingAction === "save" ? <Loader2 className="animate-spin" aria-hidden /> : <Trophy aria-hidden />}
+          {savingAction === "save"
+            ? t("common.saving")
+            : live
+              ? t("boardGameMatches.finishAndSave")
+              : t("boardGameMatches.savePlay")}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          disabled={savingAction !== null}
+          onClick={() => void save(true)}
+          aria-label={t("boardGameMatches.saveAndShare")}
+          title={t("boardGameMatches.saveAndShare")}
+        >
+          {savingAction === "share" ? <Loader2 className="animate-spin" aria-hidden /> : <Share2 aria-hidden />}
+        </Button>
+      </div>
+    </div>
   );
+}
+
+function StatTile({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5 rounded-2xl bg-[var(--color-darkest)]/60 px-3.5 py-3 ring-1 ring-[var(--color-mid)]/20">
+      <span className="truncate text-[11px] font-semibold uppercase tracking-wide text-[var(--color-light)]">{label}</span>
+      <span className="truncate text-xl font-bold tabular-nums text-[var(--color-lightest)]">{value}</span>
+      {hint ? <span className="truncate text-xs text-[var(--color-light)]">{hint}</span> : null}
+    </div>
+  );
+}
+
+function GamePlaySummary({ matches, meUser, t, locale }: { matches: BoardGameMatch[]; meUser: MeUser | undefined; t: TFunction; locale: string }) {
+  const stats = useMemo(
+    () => computeGamePlayStats(matches, meUser?.id, meUser?.username ?? undefined),
+    [matches, meUser?.id, meUser?.username],
+  );
+  const standingColors = useMemo(() => avatarColorsForPlayers(stats.standings), [stats.standings]);
+  if (stats.plays === 0) return null;
+  const winRate = stats.selfPlays > 0 ? Math.round((stats.selfWins / stats.selfPlays) * 100) : null;
+  const lastPlayed = stats.lastPlayedAt
+    ? new Date(stats.lastPlayedAt).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" })
+    : null;
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <StatTile
+          label={t("boardGameMatches.statsPlays")}
+          value={String(stats.plays)}
+          hint={lastPlayed ? t("boardGameMatches.statsLastPlayed", { date: lastPlayed }) : undefined}
+        />
+        <StatTile
+          label={t("boardGameMatches.statsYourWins")}
+          value={String(stats.selfWins)}
+          hint={winRate != null ? t("boardGameMatches.statsWinRate", { pct: String(winRate) }) : undefined}
+        />
+        <StatTile
+          label={t("boardGameMatches.statsBestScore")}
+          value={stats.selfBestScore != null ? formatScoreNumber(stats.selfBestScore) : "–"}
+          hint={
+            stats.selfAverageScore != null
+              ? t("boardGameMatches.statsAverageScore", { avg: formatScoreNumber(stats.selfAverageScore) })
+              : undefined
+          }
+        />
+        <StatTile label={t("boardGameMatches.statsTimePlayed")} value={formatHours(stats.totalHours, t)} />
+      </div>
+      {stats.standings.length > 1 && (
+        <div className="rounded-2xl bg-[var(--color-darkest)]/60 p-3 ring-1 ring-[var(--color-mid)]/20">
+          <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-light)]">
+            {t("boardGameMatches.standingsTitle")}
+          </h4>
+          <ol className="m-0 flex list-none flex-col gap-2 p-0">
+            {stats.standings.slice(0, 5).map((s, i) => {
+              const pct = s.plays > 0 ? Math.round((s.wins / s.plays) * 100) : 0;
+              return (
+                <li key={s.key} className="flex items-center gap-3">
+                  <span className="w-4 text-center text-xs font-semibold tabular-nums text-[var(--color-light)]">{i + 1}</span>
+                  <PlayerAvatar name={s.name} color={standingColors[i]!} size="sm" winner={i === 0 && s.wins > 0} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="truncate text-sm font-medium text-[var(--color-lightest)]">
+                        {s.isSelf ? t("boardGameMatches.you") : s.name}
+                      </span>
+                      <span className="shrink-0 text-xs tabular-nums text-[var(--color-light)]">
+                        {t("boardGameMatches.standingsRow", { wins: String(s.wins), plays: String(s.plays) })}
+                      </span>
+                    </div>
+                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[var(--color-mid)]/25">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-[var(--btn-gradient-start)] to-[var(--btn-gradient-end)]"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Item page / log drawer: game summary, an inline "Log a play" form, and the play history. */
+function BoardGamePlayHistory({
+  logId,
+  onEnsureLog,
+  onLogUpdated,
+  onMatchSaved,
+  shareContext,
+}: {
+  logId: string | null;
+  onEnsureLog?: () => Promise<string>;
+  onLogUpdated: (log: Log) => void;
+  onMatchSaved?: (log: Log) => void;
+  shareContext?: BoardGameShareContext;
+}) {
+  const { t, locale } = useLocale();
+  const { me } = useMe();
+  const { showBoardGameMatchComplete } = useBoardGameMatchComplete();
+  const [matches, setMatches] = useState<BoardGameMatch[]>([]);
+  const [loading, setLoading] = useState(Boolean(logId));
+  const [formOpen, setFormOpen] = useState(() => (logId ? readPlayDraft(logId) != null : false));
+  const [rematchLineup, setRematchLineup] = useState<PlayIdentity[] | undefined>(undefined);
+  const [formKey, setFormKey] = useState(0);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!logId) {
+      setMatches([]);
+      setLoading(false);
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    apiFetch<{ data: BoardGameMatch[] }>(`/logs/${logId}/board-game-matches`)
+      .then((res) => active && setMatches(res.data ?? []))
+      .catch(() => active && setMatches([]))
+      .finally(() => active && setLoading(false));
+    return () => {
+      active = false;
+    };
+  }, [logId]);
+
+  const chronological = useMemo(() => sortChronologicalAsc(matches), [matches]);
 
   const formatPlayed = (iso: string) => {
     const d = new Date(iso);
@@ -624,258 +1010,95 @@ export const BoardGameMatchesSection = forwardRef<
     return d.toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" });
   };
 
+  const performDelete = async (matchId: string) => {
+    if (!logId) return;
+    setDeletingId(matchId);
+    try {
+      const res = await apiFetch<{ log: Log }>(`/logs/${logId}/board-game-matches/${matchId}`, { method: "DELETE" });
+      invalidateLogsAndItemsCache();
+      onLogUpdated(res.log);
+      setMatches((prev) => prev.filter((m) => m.id !== matchId));
+      setDeleteConfirmId(null);
+      toast.success(t("boardGameMatches.deleted"));
+    } catch (err) {
+      showErrorToast(t, "E013", { originalError: err });
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const shareMatch = (match: BoardGameMatch) => {
+    if (!shareContext) return;
+    showBoardGameMatchComplete({ ...shareContext, match, mediaType: "boardgames" });
+  };
+
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <div className="flex min-w-0 flex-col gap-4">
-          <div className="grid grid-cols-2 gap-2.5">
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <Label className="text-[13px] font-semibold text-[var(--color-lightest)]">
-                {t("boardGameMatches.playedDate")}
-              </Label>
-              {isPlayedToday ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-11 w-full justify-start rounded-[10px] px-3 font-normal"
-                  onClick={() => playedDateInputRef.current?.showPicker()}
-                  aria-label={t("boardGameMatches.playedDate")}
-                >
-                  {t("boardGameMatches.today")}
-                </Button>
-              ) : (
-                <Input
-                  type="date"
-                  value={playedDate}
-                  onChange={(e) => setPlayedDate(e.target.value)}
-                  className="h-11 w-full rounded-[10px] border-[var(--color-surface-border)] bg-[var(--color-dark)]"
-                  aria-label={t("boardGameMatches.playedDate")}
-                />
-              )}
-              <input
-                ref={playedDateInputRef}
-                type="date"
-                tabIndex={-1}
-                value={playedDate}
-                onChange={(e) => setPlayedDate(e.target.value)}
-                className={cn(
-                  "h-11 w-full rounded-[10px] border-[var(--color-surface-border)] bg-[var(--color-dark)]",
-                  isPlayedToday ? "pointer-events-none absolute h-px w-px overflow-hidden opacity-0" : "hidden",
-                )}
-                aria-hidden={isPlayedToday}
-              />
-            </div>
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <Label className="text-[13px] font-semibold text-[var(--color-lightest)]">
-                {t("boardGameMatches.sessionDuration")}
-              </Label>
-              <Select
-                value={String(sessionDurationHours)}
-                onValueChange={(v) => setSessionDurationHours(Number(v) as BoardGameSessionDurationHours)}
-                options={boardGameSessionDurationOptions(t)}
-                aria-label={t("boardGameMatches.sessionDuration")}
-                className="w-full"
-                triggerClassName="h-11 w-full rounded-[10px] border-[var(--color-surface-border)]"
-              />
-            </div>
-          </div>
+      {!loading && <GamePlaySummary matches={matches} meUser={me?.user} t={t} locale={locale} />}
 
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Label className="text-[13px] font-semibold text-[var(--color-lightest)]">
-                {t("boardGameMatches.players")}
-              </Label>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setPlayers((prev) => [...prev, { name: "", score: "", winner: false, appUserId: null }])}
-              >
-                {t("boardGameMatches.addPlayer")}
-              </Button>
-            </div>
-            {players.map((p, i) => (
-              <motion.div
-                key={i}
-                layout
-                className="flex min-w-0 flex-wrap items-center gap-2 border-b border-[var(--color-surface-border)] pb-3 last:border-b-0 last:pb-0"
-              >
-                <div className="relative ml-1.5 shrink-0">
-                  <PlayerAvatar name={p.name || "?"} color={playerAvatarColors[i]!} size="sm" winner={p.winner} />
-                  {p.appUserId && (
-                    <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--color-dark)]">
-                      <Logo className="h-3 w-3 object-contain" alt="" />
-                    </span>
-                  )}
-                </div>
-                <div className="min-w-[8.5rem] flex-1">
-                  <MatchPlayerNameField
-                    value={p.name}
-                    appUserId={p.appUserId}
-                    excludeUserId={i === 0 ? undefined : meUser?.id}
-                    t={t}
-                    onChange={(next) =>
-                      setPlayers((prev) => prev.map((row, j) => (j === i ? { ...row, ...next } : row)))
-                    }
-                  />
-                </div>
-                <Input
-                  type="text"
-                  inputMode="decimal"
-                  placeholder="0"
-                  value={p.score}
-                  onChange={(e) =>
-                    setPlayers((prev) => prev.map((row, j) => (j === i ? { ...row, score: e.target.value } : row)))
-                  }
-                  className="h-11 w-[5.5rem] shrink-0 rounded-[10px] border-[var(--color-surface-border)] bg-[var(--color-dark)]"
-                  aria-label={t("boardGameMatches.score")}
-                />
-                <label className="inline-flex h-10 shrink-0 items-center gap-2 rounded-[12px] bg-[var(--color-mid)]/25 px-2 text-[13px] font-medium text-[var(--color-light)] has-[:checked]:text-[var(--color-lightest)]">
-                  <Switch
-                    checked={p.winner}
-                    onCheckedChange={(v) =>
-                      setPlayers((prev) => prev.map((row, j) => (j === i ? { ...row, winner: v } : row)))
-                    }
-                    aria-label={t("boardGameMatches.winner")}
-                  />
-                  <span>{t("boardGameMatches.winner")}</span>
-                </label>
-                {players.length > 1 && i > 0 && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="shrink-0"
-                    onClick={() => setPlayers((prev) => prev.filter((_, j) => j !== i))}
-                  >
-                    {t("boardGameMatches.removePlayer")}
-                  </Button>
-                )}
-              </motion.div>
-            ))}
-          </div>
+      {formOpen ? (
+        <div className="rounded-2xl border border-[var(--color-mid)]/30 bg-[var(--color-dark)] p-3 sm:p-4">
+          <BoardGamePlayForm
+            key={formKey}
+            logId={logId}
+            onEnsureLog={onEnsureLog}
+            onLogUpdated={onLogUpdated}
+            initialLineup={rematchLineup}
+            onCancel={() => setFormOpen(false)}
+            onMatchCreated={(match, log) => {
+              setMatches((prev) => [match, ...prev]);
+              setFormOpen(false);
+              onMatchSaved?.(log);
+            }}
+          />
+        </div>
+      ) : (
+        <Button
+          type="button"
+          className="h-12 w-full text-base"
+          onClick={() => {
+            setRematchLineup(undefined);
+            setFormKey((k) => k + 1);
+            setFormOpen(true);
+          }}
+        >
+          <Dice5 aria-hidden />
+          {t("boardGameMatches.logPlay")}
+        </Button>
+      )}
 
-          {loadingExpansions ? (
-            <div className="space-y-2" aria-busy="true">
-              <Label className="flex items-center gap-2 text-[13px] font-semibold text-[var(--color-lightest)]">
-                <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                {t("boardGameMatches.expansionsLabel")}
-              </Label>
-              <span className="sr-only">{t("common.loading")}</span>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {[0, 1].map((index) => (
-                  <div
-                    key={index}
-                    className="h-[38px] animate-pulse rounded-[10px] bg-[var(--color-mid)]/25"
-                  />
-                ))}
-              </div>
-            </div>
-          ) : availableExpansions.length > 0 ? (
-            <div className="space-y-2">
-              <Label className="flex items-center gap-2 text-[13px] font-semibold text-[var(--color-lightest)]">
-                <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                {t("boardGameMatches.expansionsLabel")}
-              </Label>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {availableExpansions.map((exp) => (
-                  <label
-                    key={exp.id}
-                    className="flex min-w-0 items-center gap-2 rounded-[10px] border border-[var(--color-surface-border)] bg-[var(--color-dark)] px-3 py-2 text-[13px] text-[var(--color-light)] has-[:checked]:border-[var(--btn-gradient-start)] has-[:checked]:text-[var(--color-lightest)]"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={selectedExpansionIds.includes(exp.id)}
-                      onChange={() =>
-                        setSelectedExpansionIds((prev) =>
-                          prev.includes(exp.id) ? prev.filter((id) => id !== exp.id) : [...prev, exp.id]
-                        )
-                      }
-                      className="h-4 w-4 shrink-0 accent-[var(--btn-gradient-start)]"
-                    />
-                    <span className="min-w-0 flex-1 truncate" title={exp.title}>
-                      {exp.title}
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          <div className="space-y-2">
-            <Label className="text-[13px] font-semibold text-[var(--color-lightest)]">{t("boardGameMatches.matchNotes")}</Label>
-            <Textarea
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              rows={3}
-              placeholder={t("boardGameMatches.matchNotesPlaceholder")}
-              className="min-h-24 resize-none rounded-[10px] border-[var(--color-surface-border)] bg-[var(--color-dark)]"
-            />
-          </div>
-
-          {!embedded && (
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <Button
-                type="button"
-                className="w-full sm:flex-1"
-                disabled={savingAction !== null}
-                onClick={() => void handleSaveNew()}
-              >
-                {savingAction === "match" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> : null}
-                {savingAction === "match" ? t("common.saving") : t("boardGameMatches.saveMatch")}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                className="w-full sm:flex-1"
-                disabled={savingAction !== null}
-                onClick={() => void handleSaveNewAndShowBanner()}
-              >
-                {savingAction === "banner" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> : null}
-                {savingAction === "banner" ? t("common.saving") : t("boardGameMatches.saveMatchAndShowBanner")}
-              </Button>
-            </div>
-          )}
-      </div>
-
-      {!sessionOnly && logId ? (
-        <div className="flex min-w-0 flex-col gap-4 border-t border-[var(--color-mid)]/25 pt-4">
-          <div>
-            <h3 className="text-sm font-medium text-[var(--color-lightest)]">{t("boardGameMatches.previousSessions")}</h3>
-            <p className="mt-1 text-xs text-[var(--color-light)]">{t("boardGameMatches.playHistorySubtitle")}</p>
-          </div>
-          {loadingList ? (
-            <div className="flex justify-center py-10">
-              <Loader2 className="h-8 w-8 animate-spin text-[var(--btn-gradient-start)]" aria-hidden />
+      {logId ? (
+        <div className="flex min-w-0 flex-col gap-3">
+          <h3 className="text-sm font-semibold text-[var(--color-lightest)]">{t("boardGameMatches.previousSessions")}</h3>
+          {loading ? (
+            <div className="flex justify-center py-8">
+              <Loader2 className="h-7 w-7 animate-spin text-[var(--btn-gradient-start)]" aria-hidden />
             </div>
           ) : matches.length === 0 ? (
-            <motion.div
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-[var(--color-mid)]/40 bg-[var(--color-mid)]/5 px-6 py-10 text-center"
-            >
-              <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--color-dark)] text-[var(--color-light)] ring-1 ring-[var(--color-mid)]/30">
-                <Dice5 className="h-7 w-7" aria-hidden />
-              </span>
+            <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-[var(--color-mid)]/40 px-6 py-8 text-center">
+              <Dice5 className="h-7 w-7 text-[var(--color-light)]" aria-hidden />
               <p className="max-w-sm text-sm text-[var(--color-light)]">{t("boardGameMatches.noMatchesYet")}</p>
-            </motion.div>
+            </div>
           ) : (
-            <ul className="m-0 flex list-none flex-col gap-3 p-0">
-              {matches.map((m, i) => (
-                <motion.li
-                  key={m.id}
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: Math.min(i * 0.04, 0.24), type: "spring", stiffness: 380, damping: 28 }}
-                >
+            <ul className="m-0 flex list-none flex-col gap-2 p-0">
+              {matches.map((m) => (
+                <li key={m.id}>
                   <MatchHistoryCard
                     match={m}
-                    matchesChronologicalAsc={matchesChronologicalAsc}
+                    chronological={chronological}
                     formatPlayed={formatPlayed}
                     deleting={deletingId === m.id}
-                    onDelete={() => setDeleteConfirmMatchId(m.id)}
+                    onDelete={() => setDeleteConfirmId(m.id)}
+                    onShare={shareContext ? () => shareMatch(m) : undefined}
+                    onRematch={() => {
+                      setRematchLineup(m.players.map((p) => ({ name: p.name, appUserId: p.appUserId ?? null })));
+                      setFormKey((k) => k + 1);
+                      setFormOpen(true);
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                    }}
                     t={t}
                   />
-                </motion.li>
+                </li>
               ))}
             </ul>
           )}
@@ -883,9 +1106,9 @@ export const BoardGameMatchesSection = forwardRef<
       ) : null}
 
       <Dialog
-        open={deleteConfirmMatchId != null}
+        open={deleteConfirmId != null}
         onOpenChange={(open) => {
-          if (!open && !deletingId) setDeleteConfirmMatchId(null);
+          if (!open && !deletingId) setDeleteConfirmId(null);
         }}
       >
         <DialogContent
@@ -893,35 +1116,26 @@ export const BoardGameMatchesSection = forwardRef<
           className="z-[60] sm:max-w-sm"
           overlayClassName="z-[60]"
           onClose={() => {
-            if (!deletingId) setDeleteConfirmMatchId(null);
+            if (!deletingId) setDeleteConfirmId(null);
           }}
         >
           <DialogHeader className="text-left">
-            <DialogTitle className="text-[var(--color-lightest)]">
-              {t("boardGameMatches.removeSession")}
-            </DialogTitle>
+            <DialogTitle className="text-[var(--color-lightest)]">{t("boardGameMatches.removeSession")}</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-[var(--color-light)]">{t("boardGameMatches.deleteConfirm")}</p>
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={deletingId != null}
-              onClick={() => setDeleteConfirmMatchId(null)}
-            >
+            <Button type="button" variant="ghost" disabled={deletingId != null} onClick={() => setDeleteConfirmId(null)}>
               {t("common.cancel")}
             </Button>
             <Button
               type="button"
               variant="destructive"
-              disabled={deletingId != null || deleteConfirmMatchId == null}
-              onClick={() => {
-                if (deleteConfirmMatchId) void performDeleteMatch(deleteConfirmMatchId);
-              }}
+              disabled={deletingId != null || deleteConfirmId == null}
+              onClick={() => deleteConfirmId && void performDelete(deleteConfirmId)}
             >
               {deletingId != null ? (
                 <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
+                  <Loader2 className="animate-spin" aria-hidden />
                   {t("common.deleting")}
                 </>
               ) : (
@@ -933,73 +1147,83 @@ export const BoardGameMatchesSection = forwardRef<
       </Dialog>
     </div>
   );
-});
+}
 
 function MatchHistoryCard({
   match,
-  matchesChronologicalAsc,
+  chronological,
   formatPlayed,
   deleting,
   onDelete,
+  onShare,
+  onRematch,
   t,
 }: {
   match: BoardGameMatch;
-  matchesChronologicalAsc: BoardGameMatch[];
+  chronological: BoardGameMatch[];
   formatPlayed: (iso: string) => string;
   deleting: boolean;
   onDelete: () => void;
+  onShare?: () => void;
+  onRematch: () => void;
   t: TFunction;
 }) {
   const [open, setOpen] = useState(false);
-  const playerAvatarColors = useMemo(() => avatarColorsForPlayers(match.players), [match.players]);
+  const colors = useMemo(() => avatarColorsForPlayers(match.players), [match.players]);
   const winners = match.players.filter((p) => p.winner).map((p) => p.name);
-  const sessionIndex = matchesChronologicalAsc.findIndex((m) => m.id === match.id);
+  const sessionIndex = chronological.findIndex((m) => m.id === match.id);
+  const ranked = useMemo(
+    () =>
+      match.players
+        .map((p, i) => ({ p, i }))
+        .sort((a, b) => Number(b.p.winner) - Number(a.p.winner) || (b.p.score ?? -Infinity) - (a.p.score ?? -Infinity)),
+    [match.players],
+  );
 
   return (
-    <article className="overflow-hidden rounded-2xl border border-[var(--color-mid)]/25 bg-gradient-to-br from-[var(--color-dark)] via-[var(--color-dark)] to-[var(--color-darkest)] shadow-[var(--shadow-md)] ring-1 ring-white/[0.04]">
+    <article className="overflow-hidden rounded-2xl border border-[var(--color-mid)]/25 bg-[var(--color-darkest)]/50">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full min-h-[52px] items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-[var(--color-mid)]/10 sm:gap-4 sm:px-5 sm:py-4"
+        className="flex min-h-[56px] w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-[var(--color-mid)]/10"
         aria-expanded={open}
       >
         <div className="flex shrink-0 -space-x-2.5">
-          {match.players.slice(0, 5).map((p, i) => (
-            <div key={i} className="relative ring-2 ring-[var(--color-dark)] rounded-full" style={{ zIndex: 10 - i }}>
-              <PlayerAvatar name={p.name || "?"} color={playerAvatarColors[i]!} size="sm" winner={false} />
+          {match.players.slice(0, 4).map((p, i) => (
+            <div key={i} className="rounded-full ring-2 ring-[var(--color-darkest)]" style={{ zIndex: 10 - i }}>
+              <PlayerAvatar name={p.name || "?"} color={colors[i]!} size="sm" />
             </div>
           ))}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-mid)]/25 px-2.5 py-1 text-xs font-semibold text-[var(--color-lightest)] ring-1 ring-[var(--color-mid)]/20">
-              <Calendar className="h-3 w-3 shrink-0 opacity-80" aria-hidden />
-              {formatPlayed(match.playedAt)}
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-mid)]/15 px-2.5 py-1 text-xs font-medium text-[var(--color-light)] ring-1 ring-[var(--color-mid)]/20">
-              <Clock className="h-3 w-3 shrink-0 opacity-80" aria-hidden />
+          <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-[var(--color-lightest)]">
+            {winners.length > 0 ? (
+              <>
+                <Trophy className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden />
+                <span className="truncate">{winners.join(" · ")}</span>
+              </>
+            ) : (
+              <span className="truncate">{t("boardGameMatches.playersCount", { count: String(match.players.length) })}</span>
+            )}
+          </div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-[var(--color-light)]">
+            <span>{formatPlayed(match.playedAt)}</span>
+            <span aria-hidden>·</span>
+            <span>
               {boardGameSessionDurationLabel(
                 (match.durationHours ?? DEFAULT_BOARD_GAME_SESSION_DURATION_HOURS) as BoardGameSessionDurationHours,
-                t
+                t,
               )}
             </span>
             {match.expansions && match.expansions.length > 0 ? (
-              <span
-                className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-full bg-[var(--color-mid)]/20 px-2.5 py-1 text-xs font-medium text-[var(--color-light)] ring-1 ring-[var(--color-mid)]/25"
-                title={match.expansions.map((exp) => exp.title).join(", ")}
-              >
-                <Layers className="h-3 w-3 shrink-0 opacity-80" aria-hidden />
-                <span className="truncate">
+              <>
+                <span aria-hidden>·</span>
+                <span className="inline-flex items-center gap-1">
+                  <Layers className="h-3 w-3" aria-hidden />
                   {t("boardGameMatches.expansionsUsed", { count: String(match.expansions.length) })}
                 </span>
-              </span>
+              </>
             ) : null}
-            {winners.length > 0 && (
-              <span className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-200/95 ring-1 ring-amber-400/25">
-                <Trophy className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden />
-                <span className="truncate">{winners.join(" · ")}</span>
-              </span>
-            )}
           </div>
         </div>
         <ChevronDown
@@ -1008,91 +1232,113 @@ function MatchHistoryCard({
         />
       </button>
       {open && (
-        <div className="space-y-4 border-t border-[var(--color-mid)]/20 px-4 pb-4 pt-3 sm:px-5">
-          <ul className="m-0 flex list-none flex-col gap-2 p-0">
-            {match.players.map((p, i) => {
-              const priorScore = priorRecordedScoreForPlayerInSessions(
-                matchesChronologicalAsc,
-                sessionIndex,
-                p
-              );
-              const scoreTrend = boardGameScoreTrend(p.score, priorScore);
+        <div className="space-y-3 border-t border-[var(--color-mid)]/20 px-3.5 pb-3.5 pt-3">
+          <ol className="m-0 flex list-none flex-col gap-1.5 p-0">
+            {ranked.map(({ p, i }) => {
+              const priorScore = priorRecordedScoreForPlayerInSessions(chronological, sessionIndex, p);
+              const trend = boardGameScoreTrend(p.score, priorScore);
               return (
                 <li
                   key={i}
                   className={cn(
-                    "flex items-center gap-3 rounded-xl border px-3 py-2.5 sm:gap-4 sm:px-4 sm:py-3",
-                    p.winner
-                      ? "border-amber-400/35 bg-gradient-to-r from-amber-500/10 to-transparent"
-                      : "border-[var(--color-mid)]/15 bg-[var(--color-mid)]/5"
+                    "flex items-center gap-3 rounded-xl px-2.5 py-2",
+                    p.winner ? "bg-amber-500/10 ring-1 ring-amber-400/30" : "bg-[var(--color-mid)]/5",
                   )}
                 >
-                  <PlayerAvatar
-                    name={p.name}
-                    color={playerAvatarColors[i]!}
-                    size="md"
-                    winner={p.winner}
-                    className="ml-1.5"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex min-w-0 items-center gap-2">
-                      {p.appUserId && (
-                        <Logo className="h-4 w-4 shrink-0 object-contain opacity-95" alt="" aria-hidden />
-                      )}
-                      <div className="truncate font-medium text-[var(--color-lightest)]">{p.name}</div>
-                    </div>
-                    {p.score != null && (
-                      <div className="mt-0.5 text-sm tabular-nums text-[var(--color-light)]">
-                        <BoardGameScoreWithTrend score={p.score} trend={scoreTrend} t={t} />
-                      </div>
-                    )}
+                  <PlayerAvatar name={p.name} color={colors[i]!} size="sm" winner={p.winner} />
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                    {p.appUserId && <Logo className="h-3.5 w-3.5 shrink-0 object-contain" alt="" aria-hidden />}
+                    <span className="truncate text-sm font-medium text-[var(--color-lightest)]">{p.name}</span>
                   </div>
-                  {p.winner && <Trophy className="h-5 w-5 shrink-0 text-amber-400" aria-hidden />}
+                  {p.score != null && (
+                    <span className="shrink-0 text-sm font-semibold tabular-nums text-[var(--color-lightest)]">
+                      <BoardGameScoreWithTrend score={p.score} trend={trend} t={t} />
+                    </span>
+                  )}
                 </li>
               );
             })}
-          </ul>
+          </ol>
           {match.expansions && match.expansions.length > 0 ? (
-            <div className="rounded-xl border border-[var(--color-mid)]/15 bg-[var(--color-darkest)]/60 px-4 py-3">
-              <p className="m-0 mb-2 flex items-center gap-2 text-xs font-semibold text-[var(--color-light)]">
-                <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                {t("boardGameMatches.expansionsLabel")}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {match.expansions.map((exp) => (
-                  <span
-                    key={exp.id}
-                    className="rounded-full bg-[var(--color-mid)]/20 px-2.5 py-1 text-xs text-[var(--color-lightest)]"
-                  >
-                    {exp.title}
-                  </span>
-                ))}
-              </div>
+            <div className="flex flex-wrap gap-1.5">
+              {match.expansions.map((exp) => (
+                <span key={exp.id} className="rounded-full bg-[var(--color-mid)]/20 px-2.5 py-1 text-xs text-[var(--color-lightest)]">
+                  {exp.title}
+                </span>
+              ))}
             </div>
           ) : null}
           {match.notes && match.notes.trim() !== "" && (
-            <div className="rounded-xl border border-[var(--color-mid)]/15 bg-[var(--color-darkest)]/60 px-4 py-3">
-              <p className="m-0 whitespace-pre-wrap text-sm leading-relaxed text-[var(--color-light)]">{match.notes}</p>
-            </div>
+            <p className="m-0 whitespace-pre-wrap rounded-xl bg-[var(--color-mid)]/5 px-3 py-2 text-sm leading-relaxed text-[var(--color-light)]">
+              {match.notes}
+            </p>
           )}
-          <div className="flex justify-end pt-1">
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="outline" size="sm" className="rounded-full" onClick={onRematch}>
+              <RotateCcw aria-hidden />
+              {t("boardGameMatches.rematch")}
+            </Button>
+            {onShare && (
+              <Button type="button" variant="outline" size="sm" className="rounded-full" onClick={onShare}>
+                <Share2 aria-hidden />
+                {t("boardGameMatches.share")}
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="gap-2 rounded-full border-red-500/35 text-red-400 hover:bg-red-500/10 hover:text-red-300"
+              className="rounded-full border-red-500/35 text-red-400 hover:bg-red-500/10 hover:text-red-300"
               disabled={deleting}
-              onClick={(e) => {
-                e.stopPropagation();
-                onDelete();
-              }}
+              onClick={onDelete}
             >
-              {deleting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Trash2 className="h-4 w-4" aria-hidden />}
+              {deleting ? <Loader2 className="animate-spin" aria-hidden /> : <Trash2 aria-hidden />}
               {t("boardGameMatches.removeSession")}
             </Button>
           </div>
         </div>
       )}
     </article>
+  );
+}
+
+/**
+ * Board-game plays for one log. `sessionOnly` renders just the play form (the quick sheet);
+ * otherwise it shows the game summary, an inline form and the play history.
+ */
+export function BoardGameMatchesSection({
+  logId,
+  onLogUpdated,
+  onEnsureLog,
+  sessionOnly = false,
+  onMatchSaved,
+  shareContext,
+}: {
+  /** When null, the first save calls `onEnsureLog` to create the log. */
+  logId: string | null;
+  onLogUpdated: (log: Log) => void;
+  onEnsureLog?: () => Promise<string>;
+  sessionOnly?: boolean;
+  onMatchSaved?: (log: Log) => void;
+  shareContext?: BoardGameShareContext;
+}) {
+  if (sessionOnly) {
+    return (
+      <BoardGamePlayForm
+        logId={logId}
+        onEnsureLog={onEnsureLog}
+        onLogUpdated={onLogUpdated}
+        onMatchCreated={(_, log) => onMatchSaved?.(log)}
+      />
+    );
+  }
+  return (
+    <BoardGamePlayHistory
+      logId={logId}
+      onEnsureLog={onEnsureLog}
+      onLogUpdated={onLogUpdated}
+      onMatchSaved={onMatchSaved}
+      shareContext={shareContext}
+    />
   );
 }

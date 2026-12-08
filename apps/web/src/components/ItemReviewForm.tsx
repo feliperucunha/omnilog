@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
+import { Dice5 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,10 +43,7 @@ import {
 import { MoneyAmountInput } from "@/components/MoneyAmountInput";
 import { DEFAULT_PURCHASE_CURRENCY, normalizeCurrencyCode } from "@/lib/currencies";
 import { getLastGamePlatform } from "@/lib/gamePlatforms";
-import {
-  BoardGameMatchesSection,
-  type BoardGameMatchesSectionHandle,
-} from "@/components/BoardGameMatchesSection";
+import { BoardGameMatchesSection } from "@/components/BoardGameMatchesSection";
 import {
   canSavePartialReview,
   partialReviewSaveKind,
@@ -161,9 +159,7 @@ export function ItemReviewForm({
   const [saving, setSaving] = useState(false);
   const [itemMainTab, setItemMainTab] = useState<"review" | "matches" | "market">("review");
   const [matchSheetOpen, setMatchSheetOpen] = useState(false);
-  const [savingMatchAction, setSavingMatchAction] = useState<"match" | "banner" | null>(null);
   const [searchParams] = useSearchParams();
-  const boardMatchesRef = useRef<BoardGameMatchesSectionHandle>(null);
   const prevSeasonEpisodeRef = useRef<{ season: number | ""; episode: number | "" } | null>(null);
   const [scopedReviews, setScopedReviews] = useState<ScopedReview[]>([]);
 
@@ -736,39 +732,11 @@ export function ItemReviewForm({
 
   const handlePrimarySave = async (e?: FormEvent) => {
     e?.preventDefault();
-    if (showBoardGameFields && itemMainTab === "matches") {
-      setSavingMatchAction("match");
-      try {
-        await boardMatchesRef.current?.saveNewMatch();
-      } finally {
-        setSavingMatchAction(null);
-      }
-      return;
-    }
-    if (itemMainTab === "market") return;
+    if (itemMainTab === "market" || itemMainTab === "matches") return;
     await handleSubmit(e);
   };
 
-  const handleSaveMatchAndShowBanner = async () => {
-    if (!showBoardGameFields || itemMainTab !== "matches") return;
-    setSavingMatchAction("banner");
-    try {
-      await boardMatchesRef.current?.saveNewMatchAndShowBanner();
-    } finally {
-      setSavingMatchAction(null);
-    }
-  };
-
-  const saveButtonLabel =
-    showBoardGameFields && itemMainTab === "matches"
-      ? savingMatchAction === "match"
-        ? t("common.saving")
-        : t("boardGameMatches.saveMatch")
-      : saving
-        ? t("common.saving")
-        : myLog
-          ? t("common.update")
-          : t("common.save");
+  const saveButtonLabel = saving ? t("common.saving") : myLog ? t("common.update") : t("common.save");
 
   if (loadingLog) {
     return (
@@ -795,7 +763,8 @@ export function ItemReviewForm({
           </h2>
           {showBoardGameFields ? (
             <Button type="button" variant="outline" onClick={() => setMatchSheetOpen(true)}>
-              {t("mediaLogs.addMatch")}
+              <Dice5 aria-hidden />
+              {t("boardGameMatches.logPlay")}
             </Button>
           ) : null}
         </div>
@@ -880,9 +849,13 @@ export function ItemReviewForm({
         )}
         {showBoardGameFields && itemMainTab === "matches" ? (
           <BoardGameMatchesSection
-            ref={boardMatchesRef}
-            embedded
             logId={myLog?.id ?? null}
+            shareContext={{
+              title,
+              image,
+              grade: myLog?.grade ?? null,
+              matchesPlayed: myLog?.matchesPlayed ?? null,
+            }}
             onEnsureLog={ensureBoardGameLog}
             onLogUpdated={(log) => {
               setMyLog(log);
@@ -1163,29 +1136,9 @@ export function ItemReviewForm({
         </form>
         </>
         ) : null}
-        {itemMainTab !== "market" && (
+        {itemMainTab === "review" && (
         <motion.div whileTap={tapScale} transition={tapTransition} className="mt-4">
-          {showBoardGameFields && itemMainTab === "matches" ? (
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <Button
-                type="button"
-                className="w-full sm:flex-1"
-                disabled={savingMatchAction !== null}
-                onClick={(e) => void handlePrimarySave(e)}
-              >
-                {saveButtonLabel}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                className="w-full sm:flex-1"
-                disabled={savingMatchAction !== null}
-                onClick={() => void handleSaveMatchAndShowBanner()}
-              >
-                {savingMatchAction === "banner" ? t("common.saving") : t("boardGameMatches.saveMatchAndShowBanner")}
-              </Button>
-            </div>
-          ) : hasPartialReviews && itemMainTab === "review" ? (
+          {hasPartialReviews ? (
             <ReviewPartialSaveButtons
               saving={saving}
               isUpdate={!!myLog}

@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { boardGamePlayerStatsForUser } from "../lib/boardGamePlayerStats.js";
 import { z } from "zod";
 import {
   COMPLETED_STATUSES,
@@ -861,6 +862,7 @@ logsRouter.get("/stats", async (req: AuthenticatedRequest, res) => {
     "purchaseSpending",
     "gamePlatforms",
     "recentBoardGames",
+    "boardGamePlayers",
     "boardGameWeight",
     "pagesReadByMonth",
     "pagesReadByYear",
@@ -1280,6 +1282,22 @@ logsRouter.get("/stats", async (req: AuthenticatedRequest, res) => {
       sortRaw === "mostPlayed" ? "mostPlayed" : sortRaw === "leastPlayed" ? "leastPlayed" : "recent";
     const entries = await recentBoardGamesForStats(userId, playedAtWhere, sort);
     res.json({ group: "recentBoardGames", period, sort, data: entries });
+    return;
+  }
+
+  if (group === "boardGamePlayers") {
+    if (statsMediaType != null && statsMediaType !== "boardgames") {
+      res.json({ group: "boardGamePlayers", data: null });
+      return;
+    }
+    const periodRaw = typeof req.query.period === "string" ? req.query.period.trim() : "month";
+    const period: "month" | "year" | "all" = periodRaw === "year" ? "year" : periodRaw === "all" ? "all" : "month";
+    const range = purchaseLogCreatedAtRange(period, tzOffsetMinutes);
+    const data = await boardGamePlayerStatsForUser(
+      userId,
+      range ? { playedAt: { gte: range.gte, lte: range.lte } } : undefined,
+    );
+    res.json({ group: "boardGamePlayers", period, data });
     return;
   }
 
