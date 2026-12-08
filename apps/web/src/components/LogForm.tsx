@@ -895,6 +895,12 @@ export function LogForm(props: LogFormProps) {
       {showBoardGameFields && itemMainTab === "matches" && log ? (
         <BoardGameMatchesSection
           logId={log.id}
+          shareContext={{
+            title,
+            image,
+            grade: log.grade,
+            matchesPlayed: log.matchesPlayed,
+          }}
           onLogUpdated={(lg) => {
             onLogRefreshed?.(lg);
           }}

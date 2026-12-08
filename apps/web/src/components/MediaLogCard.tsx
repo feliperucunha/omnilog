@@ -48,6 +48,7 @@ import { tapScale, tapTransition } from "@/lib/animations";
 import type { MediaType, Log } from "@geeklogs/shared";
 import { COMPLETED_STATUSES, LOG_STATUS_OPTIONS } from "@geeklogs/shared";
 import { cn } from "@/lib/utils";
+import { hasLivePlayDraft } from "@/lib/boardGamePlay";
 import type { Locale, TFunction } from "@/contexts/LocaleContext";
 
 const cardShadow: CSSProperties = { boxShadow: "var(--shadow-card)" };
@@ -495,7 +496,8 @@ function LogActions({
   if (readOnly) return null;
 
   const actions = QUICK_ACTIONS_BY_TYPE[mediaType];
-  const showMatch = mediaType === "boardgames" && log.status != null;
+  const showMatch = mediaType === "boardgames";
+  const livePlay = showMatch && hasLivePlayDraft(log.id);
   const currentStatus = log.status ?? log.listType ?? null;
   const busy = deletingId === log.id || incrementingId === log.id || statusChangingId === log.id;
 
@@ -539,7 +541,7 @@ function LogActions({
   const actionLabel = (key: QuickActionKey): string => {
     switch (key) {
       case "addMatch":
-        return t("mediaLogs.addMatch");
+        return livePlay ? t("mediaLogs.resumePlay") : t("mediaLogs.addMatch");
       case "addEpisode":
         return t("mediaLogs.addEpisode");
       case "addChapter":
@@ -616,7 +618,10 @@ function LogActions({
                 disabled={busy}
                 onClick={() => onEdit(log, "matches")}
               >
-                {t("mediaLogs.addMatch")}
+                {livePlay && (
+                  <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-400" aria-hidden />
+                )}
+                {livePlay ? t("mediaLogs.resumePlay") : t("mediaLogs.addMatch")}
               </Button>
             )}
           </>

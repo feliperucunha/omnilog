@@ -52,6 +52,7 @@ import {
   BoardGameRecentStatsWidget,
   type RecentBoardGameStatEntry,
 } from "@/components/BoardGameRecentStatsWidget";
+import { BoardGameTableStatsWidget, type BoardGameTableStats } from "@/components/BoardGameTableStatsWidget";
 import {
   StatisticsHallOfFameWidget,
   type StatsRecord,
@@ -863,6 +864,8 @@ export function Statistics() {
   const [gamePlatformStatsLoading, setGamePlatformStatsLoading] = useState(false);
   const [recentBoardGames, setRecentBoardGames] = useState<RecentBoardGameStatEntry[]>([]);
   const [recentBoardGamesLoading, setRecentBoardGamesLoading] = useState(false);
+  const [boardGameTableStats, setBoardGameTableStats] = useState<BoardGameTableStats | null>(null);
+  const [boardGameTableStatsLoading, setBoardGameTableStatsLoading] = useState(false);
   const [boardGameMatchesPeriod, setBoardGameMatchesPeriod] = useState<BoardGameMatchesPeriod>("month");
   const [boardGameMatchesSort, setBoardGameMatchesSort] = useState<BoardGameMatchesSort>("recent");
   const [hallOfFameRecords, setHallOfFameRecords] = useState<StatsRecord[]>([]);
@@ -1062,6 +1065,20 @@ export function Statistics() {
     );
   }, [boardGameMatchesPeriod, boardGameMatchesSort, categoryFilter, tzOffsetMinutes, statsMediaQuery]);
 
+  const fetchBoardGameTableStats = useCallback(async () => {
+    if (categoryFilter !== "boardgames" && categoryFilter !== "all") {
+      setBoardGameTableStats(null);
+      setBoardGameTableStatsLoading(false);
+      return;
+    }
+    const path = `/logs/stats?group=boardGamePlayers&period=${boardGameMatchesPeriod}&timezoneOffsetMinutes=${tzOffsetMinutes}${statsMediaQuery()}`;
+    await loadWithSWR<{ data: BoardGameTableStats | null }>(
+      path,
+      (res) => setBoardGameTableStats(res.data ?? null),
+      { setLoading: setBoardGameTableStatsLoading, onError: () => setBoardGameTableStats(null) }
+    );
+  }, [boardGameMatchesPeriod, categoryFilter, tzOffsetMinutes, statsMediaQuery]);
+
   const fetchHallOfFame = useCallback(async () => {
     const period =
       hallOfFamePeriod === "all" ? "all" : String(new Date().getFullYear());
@@ -1220,6 +1237,10 @@ export function Statistics() {
   useEffect(() => {
     void fetchRecentBoardGames();
   }, [fetchRecentBoardGames]);
+
+  useEffect(() => {
+    void fetchBoardGameTableStats();
+  }, [fetchBoardGameTableStats]);
 
   useEffect(() => {
     void fetchHallOfFame();
@@ -1601,6 +1622,7 @@ export function Statistics() {
     void fetchGenreStats();
     void fetchGamePlatformStats();
     void fetchRecentBoardGames();
+    void fetchBoardGameTableStats();
     void fetchHallOfFame();
     void fetchPace();
     void fetchCompleted();
@@ -1623,6 +1645,7 @@ export function Statistics() {
     fetchGenreStats,
     fetchGamePlatformStats,
     fetchRecentBoardGames,
+    fetchBoardGameTableStats,
     fetchHallOfFame,
     fetchPace,
     fetchCompleted,
@@ -2249,6 +2272,11 @@ const summaryData = summary ?? EMPTY_SUMMARY;
                     ]}
                   />
                 </div>
+                <BoardGameTableStatsWidget
+                  stats={boardGameTableStats}
+                  loading={boardGameTableStatsLoading}
+                  t={t}
+                />
                 <BoardGameRecentStatsWidget
                   games={recentBoardGames}
                   loading={recentBoardGamesLoading}
