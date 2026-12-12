@@ -150,7 +150,7 @@ function formatScoreNumber(n: number): string {
 }
 
 const chipClass =
-  "relative inline-flex h-10 min-w-0 items-center gap-2 rounded-full border border-[var(--color-surface-border)] bg-[var(--color-dark)] px-3.5 text-sm font-medium text-[var(--color-lightest)] transition-colors hover:bg-[var(--color-mid)]/20";
+  "relative inline-flex h-10 shrink-0 items-center gap-2 rounded-full border border-[var(--color-surface-border)] bg-[var(--color-dark)] px-3.5 text-sm font-medium text-[var(--color-lightest)] transition-colors hover:bg-[var(--color-mid)]/20";
 
 /** Scrollable sheet/inline form to log one play: players, scores, winner, time. */
 function BoardGamePlayForm({
@@ -480,7 +480,7 @@ function BoardGamePlayForm({
           <>
             <label className={chipClass}>
               <Clock className="h-4 w-4 shrink-0 text-[var(--color-light)]" aria-hidden />
-              <span>{boardGameSessionDurationLabel(draft.durationHours, t)}</span>
+              <span className="whitespace-nowrap">{boardGameSessionDurationLabel(draft.durationHours, t)}</span>
               <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--color-light)]" aria-hidden />
               <select
                 value={String(draft.durationHours)}
@@ -534,7 +534,7 @@ function BoardGamePlayForm({
         </div>
 
         {(recentChips.length > 0 || lastGroupDiffers) && (
-          <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
+          <div className="-mx-1 flex gap-2 overflow-x-auto px-1 py-1 [scrollbar-width:none]">
             {lastGroupDiffers && (
               <button
                 type="button"
