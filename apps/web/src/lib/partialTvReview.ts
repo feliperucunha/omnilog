@@ -41,6 +41,20 @@ export function reviewDraftForSeasonEpisodeChange(
   return log ? showReviewDraftFromLog(log) : { stars: null, review: "" };
 }
 
+export function draftForScopedTarget(
+  target: PartialReviewTarget | null,
+  log: { grade: number | null; review: string | null } | null,
+  scopedReviews: ScopedReview[]
+): ReviewDraft {
+  if (!target) return log ? showReviewDraftFromLog(log) : { stars: null, review: "" };
+  const existing = lookupPartialReview(scopedReviews, target);
+  if (!existing) return { stars: null, review: "" };
+  return {
+    stars: existing.grade != null ? gradeToStars(existing.grade) : null,
+    review: existing.review ?? "",
+  };
+}
+
 export function resolvePartialReviewTarget(
   mediaType: MediaType,
   season: number | "",

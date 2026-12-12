@@ -998,7 +998,12 @@
     "scopeEpisode": "T{{season}} · E{{episode}}",
     "showAllReviews_one": "Ver 1 reseña más",
     "showAllReviews_other": "Ver {{count}} reseñas más",
-    "hideAllReviews": "Ver menos"
+    "hideAllReviews": "Ver menos",
+    "sectionTitle": "Reseñas",
+    "seriesReview": "Reseña de la serie",
+    "seasonReview": "Reseña de temporada",
+    "episodeReview": "Reseña del episodio",
+    "allReviews": "Todas las reseñas"
   },
   "itemPage": {
     "back": "Volver",
@@ -1067,12 +1072,22 @@
     "saveSeasonReview": "Guardar reseña de esta temporada",
     "saveSeasonReviewShort": "Esta temporada",
     "saveShowReview": "Guardar reseña de la serie",
-    "saveShowReviewShort": "Reseña de la serie",
+    "saveShowReviewShort": "Serie",
     "updateShowReview": "Actualizar reseña de la serie",
-    "updateShowReviewShort": "Reseña de la serie",
+    "updateShowReviewShort": "Serie",
     "savedReviews": "Reseñas guardadas",
     "savedReviewShow": "Reseña de la serie",
-    "reviewPlaceholder": "Tu opinión..."
+    "reviewPlaceholder": "Tu opinión...",
+    "reviewScopeLabel": "Reseñando",
+    "scopeShow": "Serie completa",
+    "scopeSeason": "Temporada",
+    "scopeEpisode": "Episodio",
+    "scopeSeasonN": "Temporada {{n}}",
+    "scopeEpisodeN": "T{{season}} · E{{episode}}",
+    "saveScopedReview": "Guardar reseña",
+    "scopeHintShow": "Tu nota y reseña general de la serie.",
+    "scopeHintSeason": "Califica y reseña una temporada específica.",
+    "scopeHintEpisode": "Califica y reseña un episodio específico."
   },
   "readingProgress": {
     "startedAt": "Inicio",

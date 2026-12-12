@@ -679,6 +679,7 @@ export function ItemPageContent({ mediaType, id, onBack }: ItemPageContentProps)
   const [reviewsPage, setReviewsPage] = useState(1);
   const [reviewsSort, setReviewsSort] = useState<ReviewSortKey>("recent");
   const [expandedReviewUsers, setExpandedReviewUsers] = useState<Set<string>>(() => new Set());
+  const [reviewScopeFilter, setReviewScopeFilter] = useState<"all" | "show" | "season" | "episode">("all");
   const [section, setSection] = useState<"log" | "details" | "reviews">("log");
   const [dropCover, setDropCover] = useState(false);
   const sectionNavRef = useRef<HTMLElement>(null);
@@ -813,14 +814,23 @@ export function ItemPageContent({ mediaType, id, onBack }: ItemPageContentProps)
       groups.push({ userId, reviews: list });
     }
     const primaries = groups
-      .map((g) => pickShowItemReview(g.reviews) ?? pickPrimaryScopedReview(g.reviews))
+      .map((g) => {
+        const pick =
+          reviewScopeFilter === "show" ? pickShowItemReview(g.reviews)
+          : reviewScopeFilter === "season" ? (g.reviews.find((r) => r.reviewScope === "season") ?? null)
+          : reviewScopeFilter === "episode" ? (g.reviews.find((r) => r.reviewScope === "episode") ?? null)
+          : (pickShowItemReview(g.reviews) ?? pickPrimaryScopedReview(g.reviews));
+        return pick ?? (reviewScopeFilter === "all" ? pickPrimaryScopedReview(g.reviews) : null);
+      })
       .filter((p): p is ItemReview => p != null);
     const sortedPrimaries = sortReviewsByKey(primaries, reviewsSort);
     return sortedPrimaries.map((primary) => {
       const match = groups.find((g) => g.reviews.some((r) => r.id === primary.id));
-      return match ?? { userId: primary.userId ?? primary.id, reviews: [primary] };
+      const all = match?.reviews ?? [primary];
+      const filtered = reviewScopeFilter === "all" ? all : all.filter((r) => (r.reviewScope ?? "show") === reviewScopeFilter || r.id === primary.id);
+      return { userId: primary.userId ?? primary.id, reviews: filtered };
     });
-  }, [pageReviews, scopedReviewsDisplay, reviewsSort]);
+  }, [pageReviews, scopedReviewsDisplay, reviewsSort, reviewScopeFilter]);
 
   const handleReviewReactionChange = useCallback(
     (reviewId: string, reactionLogId: string, payload: ReactionPayload) => {
@@ -1140,6 +1150,37 @@ export function ItemPageContent({ mediaType, id, onBack }: ItemPageContentProps)
               </div>
             )}
           </div>
+          {scopedReviewsDisplay && reviews.length > 0 && (
+            <div className="flex flex-wrap gap-2" role="tablist" aria-label={t("tvReviews.sectionTitle")}>
+              {(["all", "show", "season", "episode"] as const).map((scope) => {
+                const active = reviewScopeFilter === scope;
+                const label = scope === "all"
+                  ? t("tvReviews.allReviews")
+                  : scope === "show"
+                    ? t("tvReviews.scopeShow")
+                    : scope === "season"
+                      ? t("itemReviewForm.scopeSeason")
+                      : t("itemReviewForm.scopeEpisode");
+                return (
+                  <button
+                    key={scope}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setReviewScopeFilter(scope)}
+                    className={cn(
+                      "inline-flex min-h-9 items-center rounded-full border px-3 text-xs font-semibold transition-colors",
+                      active
+                        ? "border-transparent bg-[var(--color-lightest)] text-[var(--color-darkest)]"
+                        : "border-[var(--color-mid)]/40 text-[var(--color-light)] hover:text-[var(--color-lightest)]"
+                    )}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {reviewsLoading ? (
             <Card className="border-[var(--color-mid)]/20 bg-[var(--color-dark)] p-6 shadow-none">
               <p className="text-center text-[var(--color-light)]">

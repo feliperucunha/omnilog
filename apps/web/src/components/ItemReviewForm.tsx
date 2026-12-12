@@ -45,14 +45,11 @@ import { DEFAULT_PURCHASE_CURRENCY, normalizeCurrencyCode } from "@/lib/currenci
 import { getLastGamePlatform } from "@/lib/gamePlatforms";
 import { BoardGameMatchesSection } from "@/components/BoardGameMatchesSection";
 import {
-  canSavePartialReview,
-  partialReviewSaveKind,
-  resolvePartialReviewTarget,
-  reviewDraftForSeasonEpisodeChange,
+  draftForScopedTarget,
+  lookupPartialReview,
   savePartialScopedReview,
   showReviewDraftFromLog,
 } from "@/lib/partialTvReview";
-import { ReviewPartialSaveButtons } from "@/components/ReviewPartialSaveButtons";
 import { SavedTvReviewsSection } from "@/components/SavedTvReviewsSection";
 import { GameLogFields } from "@/components/GameLogFields";
 import { ReadingProgressFields } from "@/components/ReadingProgressFields";
@@ -139,6 +136,7 @@ export function ItemReviewForm({
   const [status, setStatus] = useState<string | null>(LOG_STATUS_OPTIONS[mediaType][0]);
   const [season, setSeason] = useState<number | "">("");
   const [episode, setEpisode] = useState<number | "">("");
+  const [reviewScope, setReviewScope] = useState<"show" | "season" | "episode">("show");
   const [chapter, setChapter] = useState<number | "">("");
   const [volume, setVolume] = useState<number | "">("");
   const [pagesRead, setPagesRead] = useState<number | "">("");
@@ -187,8 +185,17 @@ export function ItemReviewForm({
 
   const statusOptions = LOG_STATUS_OPTIONS[mediaType];
   const showSeasonEpisode = HAS_SEASON_EPISODE.includes(mediaType);
-  const hasPartialReviews = showSeasonEpisode;
   const showSeasonField = HAS_SEASON_FIELD.includes(mediaType);
+  const hasPartialReviews = showSeasonEpisode;
+  const selectedReviewTarget: { scope: 'season'; season: number } | { scope: 'episode'; season: number; episode: number } | null =
+    !hasPartialReviews ? null :
+    reviewScope === 'episode'
+      ? (showSeasonField
+          ? (season !== '' && episode !== '' ? { scope: 'episode', season, episode } : null)
+          : (episode !== '' ? { scope: 'episode', season: 1, episode } : null))
+      : reviewScope === 'season'
+        ? (showSeasonField && season !== '' ? { scope: 'season', season } : null)
+        : null;
   const showChapterVolume = HAS_CHAPTER_VOLUME.includes(mediaType);
   const showReadingProgress = HAS_READING_PROGRESS.includes(mediaType);
   const showGameLogFields = HAS_GAME_LOG_FIELDS.includes(mediaType);
@@ -310,16 +317,11 @@ export function ItemReviewForm({
     prevSeasonEpisodeRef.current = { season, episode };
     if (prev === null) return;
     if (prev.season === season && prev.episode === episode) return;
-    const draft = reviewDraftForSeasonEpisodeChange(
-      mediaType,
-      season,
-      episode,
-      showSeasonField,
-      myLog
-    );
+    const target = selectedReviewTarget;
+    const draft = draftForScopedTarget(target, myLog ?? null, scopedReviews);
     setStars(draft.stars);
     setReview(draft.review);
-  }, [season, episode, hasPartialReviews, mediaType, showSeasonField, myLog]);
+  }, [season, episode, hasPartialReviews, mediaType, showSeasonField, myLog, scopedReviews, reviewScope]);
 
   const resetReviewDraft = useCallback(
     (log: Log | null | undefined = myLog) => {
@@ -401,9 +403,6 @@ export function ItemReviewForm({
     episode,
   ]);
 
-  const clearReviewDraft = useCallback(() => {
-    resetReviewDraft(myLog);
-  }, [resetReviewDraft, myLog]);
 
   const ensureMarketLog = useCallback(async (): Promise<Log | null> => {
     if (myLog) return myLog;
@@ -710,16 +709,18 @@ export function ItemReviewForm({
   };
 
   const handlePartialSave = async () => {
-    if (!canSavePartialReview(mediaType, season, episode, showSeasonField)) return;
-    const target = resolvePartialReviewTarget(mediaType, season, episode, showSeasonField);
+    const target = selectedReviewTarget;
     if (!target) return;
     setSaving(true);
     try {
       const logId = await ensureTvLog();
       await savePartialScopedReview(logId, target, stars, review);
       const res = await apiFetch<{ data: ScopedReview[] }>(`/logs/${logId}/scoped-reviews`);
-      setScopedReviews(res.data ?? []);
-      clearReviewDraft();
+      const nextScoped = res.data ?? [];
+      setScopedReviews(nextScoped);
+      const draft = draftForScopedTarget(target, myLog ?? null, nextScoped);
+      setStars(draft.stars);
+      setReview(draft.review);
       toast.success(t("toast.reviewSaved"));
       invalidateLogsAndItemsCache();
       onSaved();
@@ -733,6 +734,10 @@ export function ItemReviewForm({
   const handlePrimarySave = async (e?: FormEvent) => {
     e?.preventDefault();
     if (itemMainTab === "market" || itemMainTab === "matches") return;
+    if (hasPartialReviews && reviewScope !== "show") {
+      await handlePartialSave();
+      return;
+    }
     await handleSubmit(e);
   };
 
@@ -910,47 +915,95 @@ export function ItemReviewForm({
             </div>
 
             {showSeasonEpisode && (
-              <div
-                className={
-                  showSeasonField ? "grid grid-cols-2 gap-4" : "grid grid-cols-1 gap-4"
-                }
-              >
-                {showSeasonField && (
+              <div className="space-y-3 rounded-xl border border-[var(--color-mid)]/25 bg-[var(--color-darkest)]/40 p-3">
+                <div className="space-y-1">
+                  <Label className="text-sm text-[var(--color-lightest)]">{t("itemReviewForm.reviewScopeLabel")}</Label>
+                  <p className="text-xs text-[var(--color-light)]">
+                    {reviewScope === "episode"
+                      ? t("itemReviewForm.scopeHintEpisode")
+                      : reviewScope === "season"
+                        ? t("itemReviewForm.scopeHintSeason")
+                        : t("itemReviewForm.scopeHintShow")}
+                  </p>
+                </div>
+                <div className="grid grid-cols-3 gap-1 rounded-lg border border-[var(--color-mid)]/30 bg-[var(--color-dark)] p-1">
+                  {(["show", "season", "episode"] as const)
+                    .filter((s) => (s === "season" ? showSeasonField : true))
+                    .map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        onClick={() => {
+                          setReviewScope(s);
+                          if (s === "show") {
+                            // keep season/episode for progress context but save as show review
+                          } else if (s === "season") {
+                            setEpisode("");
+                          }
+                          const target = s === "show"
+                            ? null
+                            : s === "season"
+                              ? (showSeasonField && season !== "" ? { scope: "season" as const, season } : null)
+                              : (showSeasonField
+                                  ? (season !== "" && episode !== "" ? { scope: "episode" as const, season, episode } : null)
+                                  : (episode !== "" ? { scope: "episode" as const, season: 1, episode } : null));
+                          const draft = draftForScopedTarget(target, myLog ?? null, scopedReviews);
+                          setStars(draft.stars);
+                          setReview(draft.review);
+                        }}
+                        className={cn(
+                          "rounded-md px-2 py-2 text-xs font-medium transition-colors sm:text-sm",
+                          reviewScope === s
+                            ? "bg-[var(--color-mid)]/50 text-[var(--color-lightest)]"
+                            : "text-[var(--color-light)] hover:text-[var(--color-lightest)]"
+                        )}
+                        aria-pressed={reviewScope === s}
+                      >
+                        {s === "show" ? t("itemReviewForm.scopeShow") : s === "season" ? t("itemReviewForm.scopeSeason") : t("itemReviewForm.scopeEpisode")}
+                      </button>
+                    ))}
+                </div>
+                <div className={cn(showSeasonField ? "grid grid-cols-2 gap-4" : "grid grid-cols-1 gap-4")}>
+                  {showSeasonField && (
+                    <div className="space-y-2">
+                      <Label className="text-sm text-[var(--color-lightest)]">{t("itemReviewForm.season")}</Label>
+                      <NumberCombobox
+                        value={season}
+                        onChange={(next) => {
+                          setSeason(next);
+                          if (next !== "" && status != null && (COMPLETED_STATUSES as readonly string[]).includes(status))
+                            setStatus("watching");
+                          if (next === "" && reviewScope === "season") setReviewScope("show");
+                          if (next === "" && reviewScope === "episode" && showSeasonField) setReviewScope("show");
+                        }}
+                        options={progressOptions?.seasons ?? []}
+                        placeholder="—"
+                        aria-label={t("itemReviewForm.season")}
+                        optionsLoading={progressOptionsLoading}
+                      />
+                    </div>
+                  )}
                   <div className="space-y-2">
-                    <Label className="text-sm text-[var(--color-lightest)]">{t("itemReviewForm.season")}</Label>
+                    <Label className="text-sm text-[var(--color-lightest)]">{t("itemReviewForm.episode")}</Label>
                     <NumberCombobox
-                      value={season}
+                      value={episode}
                       onChange={(next) => {
-                        setSeason(next);
+                        setEpisode(next);
                         if (next !== "" && status != null && (COMPLETED_STATUSES as readonly string[]).includes(status))
                           setStatus("watching");
+                        if (next !== "" && reviewScope === "show") setReviewScope("episode");
                       }}
-                      options={progressOptions?.seasons ?? []}
+                      options={
+                        mediaType === "tv" && season !== ""
+                          ? (progressOptions?.episodesBySeason?.[String(season)] ?? [])
+                          : (progressOptions?.episodes ?? [])
+                      }
                       placeholder="—"
-                      aria-label={t("itemReviewForm.season")}
+                      aria-label={t("itemReviewForm.episode")}
                       optionsLoading={progressOptionsLoading}
+                      contentScrollable
                     />
                   </div>
-                )}
-                <div className="space-y-2">
-                  <Label className="text-sm text-[var(--color-lightest)]">{t("itemReviewForm.episode")}</Label>
-                  <NumberCombobox
-                    value={episode}
-                    onChange={(next) => {
-                      setEpisode(next);
-                      if (next !== "" && status != null && (COMPLETED_STATUSES as readonly string[]).includes(status))
-                        setStatus("watching");
-                    }}
-                    options={
-                      mediaType === "tv" && season !== ""
-                        ? (progressOptions?.episodesBySeason?.[String(season)] ?? [])
-                        : (progressOptions?.episodes ?? [])
-                    }
-                    placeholder="—"
-                    aria-label={t("itemReviewForm.episode")}
-                    optionsLoading={progressOptionsLoading}
-                    contentScrollable
-                  />
                 </div>
               </div>
             )}
@@ -1139,14 +1192,19 @@ export function ItemReviewForm({
         {itemMainTab === "review" && (
         <motion.div whileTap={tapScale} transition={tapTransition} className="mt-4">
           {hasPartialReviews ? (
-            <ReviewPartialSaveButtons
-              saving={saving}
-              isUpdate={!!myLog}
-              partialSaveKind={partialReviewSaveKind(mediaType, season, episode, showSeasonField)}
-              onPartialSave={() => void handlePartialSave()}
-              onPrimarySave={() => void handlePrimarySave()}
-              t={t}
-            />
+            reviewScope === "show" ? (
+              <Button type="button" className="w-full" disabled={saving} onClick={(e) => void handlePrimarySave(e)}>
+                {saving ? t("common.saving") : myLog ? t("itemReviewForm.updateShowReview") : t("itemReviewForm.saveShowReview")}
+              </Button>
+            ) : (
+              <Button type="button" className="w-full" disabled={saving || !selectedReviewTarget} onClick={() => void handlePartialSave()}>
+                {saving
+                  ? t("common.saving")
+                  : selectedReviewTarget
+                    ? (lookupPartialReview(scopedReviews, selectedReviewTarget) ? t("common.update") : t("itemReviewForm.saveScopedReview"))
+                    : t("itemReviewForm.saveScopedReview")}
+              </Button>
+            )
           ) : (
             <Button
               type="button"

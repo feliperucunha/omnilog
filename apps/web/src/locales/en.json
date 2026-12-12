@@ -1019,7 +1019,12 @@
     "scopeEpisode": "S{{season}} · E{{episode}}",
     "showAllReviews_one": "Show 1 more review",
     "showAllReviews_other": "Show {{count}} more reviews",
-    "hideAllReviews": "Show fewer"
+    "hideAllReviews": "Show fewer",
+    "sectionTitle": "Reviews",
+    "seriesReview": "Series review",
+    "seasonReview": "Season review",
+    "episodeReview": "Episode review",
+    "allReviews": "All reviews"
   },
   "itemPage": {
     "back": "Back",
@@ -1087,13 +1092,23 @@
     "saveEpisodeReviewShort": "This episode",
     "saveSeasonReview": "Save review for this season",
     "saveSeasonReviewShort": "This season",
-    "saveShowReview": "Save show review",
-    "saveShowReviewShort": "Show review",
-    "updateShowReview": "Update show review",
-    "updateShowReviewShort": "Show review",
+    "saveShowReview": "Save series review",
+    "saveShowReviewShort": "Series",
+    "updateShowReview": "Update series review",
+    "updateShowReviewShort": "Series",
     "savedReviews": "Saved reviews",
     "savedReviewShow": "Show review",
-    "reviewPlaceholder": "Your thoughts..."
+    "reviewPlaceholder": "Your thoughts...",
+    "reviewScopeLabel": "Reviewing",
+    "scopeShow": "Whole series",
+    "scopeSeason": "Season",
+    "scopeEpisode": "Episode",
+    "scopeSeasonN": "Season {{n}}",
+    "scopeEpisodeN": "S{{season}} · E{{episode}}",
+    "saveScopedReview": "Save review",
+    "scopeHintShow": "Your overall rating and review for this series.",
+    "scopeHintSeason": "Rate and review a specific season.",
+    "scopeHintEpisode": "Rate and review a specific episode."
   },
   "readingProgress": {
     "startedAt": "Started",
