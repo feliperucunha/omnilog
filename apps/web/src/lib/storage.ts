@@ -94,18 +94,16 @@ async function nativeGetItem(key: string): Promise<string | null> {
       return value;
     }
   } catch {
-    // Preferences may fail; try localStorage fallback for auth keys
+    // Preferences may fail; try localStorage fallback
   }
-  if (key === TOKEN_KEY || key === USER_KEY) {
-    try {
-      const fallback = localStorage.getItem(key);
-      if (fallback != null) {
-        cache.set(key, fallback);
-        return fallback;
-      }
-    } catch {
-      // ignore
+  try {
+    const fallback = localStorage.getItem(key);
+    if (fallback != null) {
+      cache.set(key, fallback);
+      return fallback;
     }
+  } catch {
+    // ignore
   }
   return cache.get(key) ?? null;
 }
@@ -116,14 +114,12 @@ async function nativeSetItem(key: string, value: string): Promise<void> {
     const { Preferences } = await import("@capacitor/preferences");
     await Preferences.set({ key, value });
   } catch {
-    // persist to localStorage as backup so next launch might recover
+    // ignore; localStorage backup below
   }
-  if (key === TOKEN_KEY || key === USER_KEY) {
-    try {
-      localStorage.setItem(key, value);
-    } catch {
-      // ignore
-    }
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // ignore
   }
 }
 

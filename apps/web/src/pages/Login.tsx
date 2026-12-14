@@ -165,9 +165,11 @@ export function Login() {
         timeout: 25_000,
       });
       if (rememberMe) {
-        await persistRememberMe(email.trim(), password);
+        await persistRememberMe(email.trim(), password).catch(() => {
+          // keep sign-in working even if secure credential storage fails
+        });
       } else {
-        await clearRememberMe();
+        await clearRememberMe().catch(() => {});
       }
       await completeLogin(data);
     } catch (err) {

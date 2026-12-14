@@ -19,6 +19,8 @@ const DEFAULT_TIMEOUT_MS = 55_000;
 let onFirstApiResponse: (() => void) | null = null;
 let onFirstApiError: ((code: LoadingErrorCode) => void) | null = null;
 let firstApiOutcomeFired = false;
+const firstApiSuccessListeners = new Set<() => void>();
+const firstApiErrorListeners = new Set<(code: LoadingErrorCode) => void>();
 
 export function setOnFirstApiResponse(callback: () => void): void {
   onFirstApiResponse = callback;
@@ -27,12 +29,35 @@ export function setOnFirstApiError(callback: (code: LoadingErrorCode) => void): 
   onFirstApiError = callback;
 }
 
+export function subscribeFirstApiResponse(callback: () => void): () => void {
+  if (firstApiOutcomeFired) {
+    callback();
+    return () => {};
+  }
+  firstApiSuccessListeners.add(callback);
+  return () => {
+    firstApiSuccessListeners.delete(callback);
+  };
+}
+
+export function subscribeFirstApiError(
+  callback: (code: LoadingErrorCode) => void
+): () => void {
+  firstApiErrorListeners.add(callback);
+  return () => {
+    firstApiErrorListeners.delete(callback);
+  };
+}
+
 function fireFirstApiResponseOnce(): void {
   if (firstApiOutcomeFired) return;
   firstApiOutcomeFired = true;
   onFirstApiResponse?.();
   onFirstApiResponse = null;
   onFirstApiError = null;
+  for (const cb of firstApiSuccessListeners) cb();
+  firstApiSuccessListeners.clear();
+  firstApiErrorListeners.clear();
 }
 
 function fireFirstApiErrorOnce(code: LoadingErrorCode = LoadingErrorCodeEnum.UNKNOWN): void {
@@ -41,6 +66,9 @@ function fireFirstApiErrorOnce(code: LoadingErrorCode = LoadingErrorCodeEnum.UNK
   onFirstApiError?.(code);
   onFirstApiResponse = null;
   onFirstApiError = null;
+  for (const cb of firstApiErrorListeners) cb(code);
+  firstApiErrorListeners.clear();
+  firstApiSuccessListeners.clear();
 }
 
 function statusToLoadingErrorCode(status: number): LoadingErrorCode {

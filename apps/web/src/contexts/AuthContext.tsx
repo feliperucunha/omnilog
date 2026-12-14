@@ -9,6 +9,7 @@ import {
 import { useLocation } from "react-router-dom";
 import { apiFetch, ApiError, seedCachedGet } from "@/lib/api";
 import { resetSessionLogsCacheWarm } from "@/lib/logsPageCache";
+import { setBootStep } from "@/lib/bootProgress";
 import * as storage from "@/lib/storage";
 import { clearAuthSession } from "@/lib/storage";
 
@@ -73,6 +74,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const authTimeoutMs = native ? 60_000 : 120_000;
     const timeoutId = setTimeout(() => {
       if (cancelled) return;
+      setBootStep("auth_ready");
       setState((prev) => (prev.initializing ? { ...prev, initializing: false } : prev));
     }, authTimeoutMs);
 
@@ -83,18 +85,47 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           storage.getItem(USER_KEY),
         ]);
         if (cancelled) return;
+        setBootStep("storage_read");
         if (token && userJson && token !== COOKIE_SESSION) {
+          setBootStep("session_known");
+          let parsed: User | null = null;
           try {
-            const parsed = JSON.parse(userJson) as User;
-            setState({
-              token,
-              user: { ...parsed, onboarded: parsed.onboarded ?? true },
-              initializing: true,
-            });
+            parsed = JSON.parse(userJson) as User;
           } catch {
             // ignore corrupt cache; validate via /me below
           }
+          if (parsed) {
+            const optimisticUser = { ...parsed, onboarded: parsed.onboarded ?? true };
+            setState({ token, user: optimisticUser, initializing: false });
+            setBootStep("auth_ready");
+            void (async () => {
+              try {
+                setBootStep("session_check");
+                const data = await apiFetch<{ user: User } & Record<string, unknown>>("/me", {
+                  skipAuthRedirect: true,
+                  timeout: 60_000,
+                  priority: "high",
+                });
+                if (cancelled) return;
+                if (data?.user) {
+                  seedCachedGet("/me", data, 30_000);
+                  const user = { ...data.user, onboarded: data.user.onboarded ?? true };
+                  await storage.setItem(TOKEN_KEY, token);
+                  await storage.setItem(USER_KEY, JSON.stringify(user));
+                  setState((prev) => (prev.token === token ? { ...prev, user } : prev));
+                }
+              } catch (e) {
+                if (cancelled) return;
+                if (e instanceof ApiError && e.statusCode === 401) {
+                  await clearAuthSession();
+                  setState({ token: null, user: null, initializing: false });
+                }
+              }
+            })();
+            return;
+          }
           try {
+            setBootStep("session_check");
             const data = await apiFetch<{ user: User } & Record<string, unknown>>("/me", {
               skipAuthRedirect: true,
               timeout: 60_000,
@@ -106,6 +137,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               const user = { ...data.user, onboarded: data.user.onboarded ?? true };
               await storage.setItem(TOKEN_KEY, token);
               await storage.setItem(USER_KEY, JSON.stringify(user));
+              setBootStep("auth_ready");
               setState({ token, user, initializing: false });
               return;
             }
@@ -116,6 +148,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }
           }
           await clearAuthSession();
+          setBootStep("auth_ready");
         }
       } catch {
         // ignore
@@ -123,10 +156,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (cancelled) return;
       // No stored session — on native we're done; on web try cookie /me
       if (native) {
+        setBootStep("auth_ready");
         setState((prev) => ({ ...prev, initializing: false }));
         return;
       }
       const attempt = (retryCount: number) => {
+        setBootStep("session_check");
         apiFetch<{ user: User } & Record<string, unknown>>("/me", {
           skipAuthRedirect: true,
           timeout: 60_000,
@@ -136,24 +171,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             if (cancelled) return;
             if (data?.user) {
               seedCachedGet("/me", data, 30_000);
+              setBootStep("auth_ready");
               setState({
                 token: COOKIE_SESSION,
                 user: { ...data.user, onboarded: data.user.onboarded ?? true },
                 initializing: false,
               });
             } else {
+              setBootStep("auth_ready");
               setState((prev) => ({ ...prev, initializing: false }));
             }
           })
           .catch((e) => {
             if (cancelled) return;
             if (e instanceof ApiError && e.statusCode === 401) {
+              setBootStep("auth_ready");
               setState((prev) => ({ ...prev, initializing: false }));
               return;
             }
             if (retryCount > 0) {
               setTimeout(() => attempt(retryCount - 1), 2000);
             } else {
+              setBootStep("auth_ready");
               setState((prev) => ({ ...prev, initializing: false }));
             }
           });

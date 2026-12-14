@@ -1,23 +1,20 @@
 import { useEffect, useState, useRef, type ReactNode } from "react";
 import { Logo, getLogoSrc } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
-import { setOnFirstApiResponse, setOnFirstApiError } from "@/lib/api";
+import { setOnFirstApiError, subscribeFirstApiResponse } from "@/lib/api";
 import { LoadingErrorCode } from "@/lib/loadingErrorCodes";
 import { useLocale } from "@/contexts/LocaleContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { clearAuthSession } from "@/lib/storage";
 import { isCapacitorNative } from "@/lib/androidOverlayBack";
 import { getUnauthenticatedEntryPath } from "@/lib/unauthenticatedEntry";
+import { getBootProgress, setBootStep, subscribeBootProgress } from "@/lib/bootProgress";
 import { cn } from "@/lib/utils";
 
-/** Visual progress reaches ~99% over this duration (decoupled from max wait so the bar feels responsive). */
-const COLD_START_PROGRESS_DURATION_MS = 12_000;
 /** Max wait before Try again (must exceed worst case: several API attempts × long timeout + backoff). */
 const MAX_TOTAL_WAIT_MS = 180_000;
 /** Show “server may be sleeping” hint after this many ms. */
 const SERVER_SLEEPING_HINT_MS = 15_000;
-/** Delay after progress stalls at 99% before showing Try again. */
-const STUCK_AT_99_TRY_AGAIN_MS = 500;
 /** Native: brief branded splash before revealing the in-app loader (API may still be loading). */
 const NATIVE_MIN_SPLASH_MS = 500;
 const NATIVE_LOADER_SLIDE_MS = 550;
@@ -96,24 +93,16 @@ export function ColdStartLoader() {
   const native = isCapacitorNative();
   const [state, setState] = useState<LoaderState>("loading");
   const [errorCode, setErrorCode] = useState<LoadingErrorCode | null>(null);
-  const [progress, setProgress] = useState(0);
+  const [progress, setProgress] = useState(getBootProgress());
   const [elapsedMs, setElapsedMs] = useState(0);
   const startTimeRef = useRef<number>(Date.now());
-  const rafRef = useRef<number>(0);
   const [splashHidden, setSplashHidden] = useState(!native);
   const [loaderRevealed, setLoaderRevealed] = useState(!native);
-  const [showTryAgain, setShowTryAgain] = useState(false);
 
-  const stillWaiting = state === "loading" || (state === "success" && initializing);
+  const stillWaiting = state === "loading" && initializing;
+  const showTryAgain = stillWaiting && elapsedMs >= SERVER_SLEEPING_HINT_MS;
 
-  useEffect(() => {
-    if (!stillWaiting || progress < 99) {
-      setShowTryAgain(false);
-      return;
-    }
-    const id = setTimeout(() => setShowTryAgain(true), STUCK_AT_99_TRY_AGAIN_MS);
-    return () => clearTimeout(id);
-  }, [stillWaiting, progress]);
+  useEffect(() => subscribeBootProgress((value) => setProgress(value)), []);
 
   useEffect(() => {
     if (!native) return;
@@ -131,26 +120,22 @@ export function ColdStartLoader() {
   }, [native]);
 
   useEffect(() => {
-    setOnFirstApiResponse(() => setState("success"));
+    const unsub = subscribeFirstApiResponse(() => {
+      setBootStep("first_api");
+    });
     setOnFirstApiError((code) => {
       setErrorCode(code);
       setState("error");
     });
+    return unsub;
   }, []);
 
   useEffect(() => {
-    if (state !== "loading") return;
-    const tick = () => {
-      const elapsed = Date.now() - startTimeRef.current;
-      const t = Math.min(1, elapsed / COLD_START_PROGRESS_DURATION_MS);
-      const eased = 1 - (1 - t) ** 2.5;
-      const p = Math.min(99, eased * 100);
-      setProgress(Math.round(p));
-      rafRef.current = requestAnimationFrame(tick);
-    };
-    rafRef.current = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafRef.current);
-  }, [state]);
+    if (!initializing) {
+      setBootStep("auth_ready");
+      setState("success");
+    }
+  }, [initializing]);
 
   useEffect(() => {
     if (!stillWaiting) return;
