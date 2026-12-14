@@ -10,7 +10,7 @@ import { useLocale } from "@/contexts/LocaleContext";
 import { useMe } from "@/contexts/MeContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { Logo, getLogoSrc } from "@/components/Logo";
-import { getHeroImageUrl, cssBackgroundImageUrl } from "@/lib/getHeroImageUrl";
+import { getModalHeroImageUrl, cssBackgroundImageUrl } from "@/lib/getHeroImageUrl";
 import { isBggBoardGameImageContext } from "@/lib/boardGameImageFit";
 import {
   logCompleteHeroWrapperClass,
@@ -147,7 +147,7 @@ export function LogCompleteModal({ state, onClose }: LogCompleteModalProps) {
       (showBoardGameMatchesMeta && matchesPlayed != null && matchesPlayed > 0));
   const stars = grade != null ? gradeToStars(grade) : null;
   const statusLabel = status ? getStatusLabel(t, status, state.mediaType) : t("logComplete.logged");
-  const heroImageUrl = getHeroImageUrl(image) ?? image;
+  const heroImageUrl = getModalHeroImageUrl(image) ?? image;
   const assumeLandscapeBoardGame = isBggBoardGameImageContext(
     mediaType,
     heroImageUrl,

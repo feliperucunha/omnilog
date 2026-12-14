@@ -112,14 +112,14 @@ async function fetchJikanSearchPages<T extends { mal_id: number }>(
 }
 
 function toItemDetail(
-  d: { mal_id?: number; title?: string; published?: { from?: string }; images?: { jpg?: { image_url?: string } } },
+  d: { mal_id?: number; title?: string; published?: { from?: string }; images?: { jpg?: { image_url?: string; large_image_url?: string } } },
   id: string
 ): ItemDetail {
   const year = d.published?.from ? d.published.from.slice(0, 4) : null;
   return {
     id: String(d.mal_id ?? id),
     title: decodeHtmlEntities(d.title ?? "Unknown"),
-    image: d.images?.jpg?.image_url ?? null,
+    image: (d.images?.jpg?.large_image_url ?? d.images?.jpg?.image_url) ?? null,
     year: year ?? null,
     subtitle: null,
   };
@@ -138,7 +138,7 @@ async function getAnimeByIdJikan(
       title_english?: string | null;
       title_japanese?: string | null;
       year?: number;
-      images?: { jpg?: { image_url?: string } };
+      images?: { jpg?: { image_url?: string; large_image_url?: string } };
       trailer?: {
         images?: { large_image_url?: string | null; maximum_image_url?: string | null };
       };
@@ -184,7 +184,7 @@ async function getAnimeByIdJikan(
     id: String(d.mal_id ?? id),
     title: jikanDisplayTitle(titleFields, preference),
     titleVariants,
-    image: d.images?.jpg?.image_url ?? null,
+    image: (d.images?.jpg?.large_image_url ?? d.images?.jpg?.image_url) ?? null,
     cover: jikanTrailerCoverUrl(d.trailer?.images),
     year: d.year != null ? String(d.year) : null,
     subtitle: null,
@@ -256,13 +256,13 @@ async function searchAnimeJikan(
     title_japanese?: string | null;
     year?: number;
     score?: number;
-    images?: { jpg?: { image_url?: string } };
+    images?: { jpg?: { image_url?: string; large_image_url?: string } };
   };
   const list = await fetchJikanSearchPages<Row>("anime", q, undefined);
   return list.map((item) => ({
     id: String(item.mal_id),
     title: jikanDisplayTitle(item, preference),
-    image: item.images?.jpg?.image_url ?? null,
+    image: (item.images?.jpg?.large_image_url ?? item.images?.jpg?.image_url) ?? null,
     year: item.year != null ? String(item.year) : null,
     subtitle: null,
     score: typeof item.score === "number" && item.score > 0 ? item.score : null,
@@ -296,7 +296,7 @@ async function getMangaByIdJikan(
       title_english?: string | null;
       title_japanese?: string | null;
       published?: { from?: string };
-      images?: { jpg?: { image_url?: string } };
+      images?: { jpg?: { image_url?: string; large_image_url?: string } };
       synopsis?: string;
       score?: number;
       chapters?: number | null;
@@ -340,7 +340,7 @@ async function getMangaByIdJikan(
     id: String(d.mal_id ?? id),
     title: jikanDisplayTitle(titleFields, preference),
     titleVariants,
-    image: d.images?.jpg?.image_url ?? null,
+    image: (d.images?.jpg?.large_image_url ?? d.images?.jpg?.image_url) ?? null,
     cover: null,
     year: year ?? null,
     subtitle: null,
@@ -380,7 +380,7 @@ export async function searchManga(
     title_japanese?: string | null;
     published?: { from?: string };
     score?: number;
-    images?: { jpg?: { image_url?: string } };
+    images?: { jpg?: { image_url?: string; large_image_url?: string } };
   };
   const [anilistResults, jikanResults, kitsuResults] = await Promise.all([
     searchMangaAnilist(q, SEARCH_RESULTS_PAGE_SIZE, preference).catch(() => [] as SearchResult[]),
@@ -392,7 +392,7 @@ export async function searchManga(
     return {
       id: String(item.mal_id),
       title: jikanDisplayTitle(item, preference),
-      image: item.images?.jpg?.image_url ?? null,
+      image: (item.images?.jpg?.large_image_url ?? item.images?.jpg?.image_url) ?? null,
       year: year ?? null,
       subtitle: null,
       score: typeof item.score === "number" && item.score > 0 ? item.score : null,
@@ -418,7 +418,7 @@ export async function getAnimeRecommendationsForId(
         title_english?: string | null;
         title_japanese?: string | null;
         year?: number;
-        images?: { jpg?: { image_url?: string } };
+        images?: { jpg?: { image_url?: string; large_image_url?: string } };
       };
     }>;
   };
@@ -429,7 +429,7 @@ export async function getAnimeRecommendationsForId(
     out.push({
       id: String(e.mal_id),
       title: jikanDisplayTitle(e, preference),
-      image: e.images?.jpg?.image_url ?? null,
+      image: (e.images?.jpg?.large_image_url ?? e.images?.jpg?.image_url) ?? null,
       year: e.year != null ? String(e.year) : null,
       subtitle: null,
     });
@@ -453,7 +453,7 @@ export async function getTopMangaByScore(
       title_japanese?: string | null;
       published?: { from?: string };
       score?: number;
-      images?: { jpg?: { image_url?: string } };
+      images?: { jpg?: { image_url?: string; large_image_url?: string } };
     }>;
   };
   return (data.data ?? []).map((item) => {
@@ -461,7 +461,7 @@ export async function getTopMangaByScore(
     return {
       id: String(item.mal_id),
       title: jikanDisplayTitle(item, preference),
-      image: item.images?.jpg?.image_url ?? null,
+      image: (item.images?.jpg?.large_image_url ?? item.images?.jpg?.image_url) ?? null,
       year: year ?? null,
       subtitle: null,
       score: typeof item.score === "number" && item.score > 0 ? item.score : null,
@@ -487,13 +487,13 @@ export async function getTopAnimeByScore(
       title_japanese?: string | null;
       year?: number;
       score?: number;
-      images?: { jpg?: { image_url?: string } };
+      images?: { jpg?: { image_url?: string; large_image_url?: string } };
     }>;
   };
   return (data.data ?? []).map((item) => ({
     id: String(item.mal_id),
     title: jikanDisplayTitle(item, preference),
-    image: item.images?.jpg?.image_url ?? null,
+    image: (item.images?.jpg?.large_image_url ?? item.images?.jpg?.image_url) ?? null,
     year: item.year != null ? String(item.year) : null,
     subtitle: null,
     score: typeof item.score === "number" && item.score > 0 ? item.score : null,
@@ -518,13 +518,13 @@ export async function getPopularAnime(
       title_japanese?: string | null;
       year?: number;
       score?: number;
-      images?: { jpg?: { image_url?: string } };
+      images?: { jpg?: { image_url?: string; large_image_url?: string } };
     }>;
   };
   return (data.data ?? []).map((item) => ({
     id: String(item.mal_id),
     title: jikanDisplayTitle(item, preference),
-    image: item.images?.jpg?.image_url ?? null,
+    image: (item.images?.jpg?.large_image_url ?? item.images?.jpg?.image_url) ?? null,
     year: item.year != null ? String(item.year) : null,
     subtitle: null,
     score: typeof item.score === "number" && item.score > 0 ? item.score : null,
@@ -546,13 +546,13 @@ export async function getAiringAnime(
       title_japanese?: string | null;
       year?: number;
       score?: number;
-      images?: { jpg?: { image_url?: string } };
+      images?: { jpg?: { image_url?: string; large_image_url?: string } };
     }>;
   };
   return (data.data ?? []).map((item) => ({
     id: String(item.mal_id),
     title: jikanDisplayTitle(item, preference),
-    image: item.images?.jpg?.image_url ?? null,
+    image: (item.images?.jpg?.large_image_url ?? item.images?.jpg?.image_url) ?? null,
     year: item.year != null ? String(item.year) : null,
     subtitle: null,
     score: typeof item.score === "number" && item.score > 0 ? item.score : null,
@@ -574,7 +574,7 @@ export async function getPopularManga(
       title_japanese?: string | null;
       published?: { from?: string };
       score?: number;
-      images?: { jpg?: { image_url?: string } };
+      images?: { jpg?: { image_url?: string; large_image_url?: string } };
     }>;
   };
   return (data.data ?? []).map((item) => {
@@ -582,7 +582,7 @@ export async function getPopularManga(
     return {
       id: String(item.mal_id),
       title: jikanDisplayTitle(item, preference),
-      image: item.images?.jpg?.image_url ?? null,
+      image: (item.images?.jpg?.large_image_url ?? item.images?.jpg?.image_url) ?? null,
       year: year ?? null,
       subtitle: null,
       score: typeof item.score === "number" && item.score > 0 ? item.score : null,

@@ -32,7 +32,7 @@ export async function getVolumeById(
     results?: {
       id?: number;
       name?: string;
-      image?: { medium_url?: string };
+      image?: { medium_url?: string; super_url?: string; original_url?: string };
       start_year?: string;
       description?: string;
       count_of_issues?: number;
@@ -48,7 +48,7 @@ export async function getVolumeById(
   return {
     id: String(d.id ?? id),
     title: decodeHtmlEntities(d.name ?? "Unknown"),
-    image: d.image?.medium_url ?? null,
+    image: d.image?.super_url ?? d.image?.original_url ?? d.image?.medium_url ?? null,
     year: d.start_year ?? null,
     subtitle: null,
     description: description ?? null,
@@ -84,7 +84,7 @@ export async function searchComics(
     results?: Array<{
       id: number;
       name?: string;
-      image?: { small_url?: string; medium_url?: string };
+      image?: { small_url?: string; medium_url?: string; super_url?: string; original_url?: string };
       start_year?: string;
     }>;
   };
@@ -92,7 +92,7 @@ export async function searchComics(
   const list: SearchResult[] = data.results.slice(0, SEARCH_RESULTS_PAGE_SIZE).map((item) => ({
     id: String(item.id),
     title: decodeHtmlEntities(item.name ?? "Unknown"),
-    image: item.image?.medium_url ?? item.image?.small_url ?? null,
+    image: item.image?.super_url ?? item.image?.original_url ?? item.image?.medium_url ?? item.image?.small_url ?? null,
     year: item.start_year ?? null,
     subtitle: null,
   }));

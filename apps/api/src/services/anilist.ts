@@ -16,7 +16,7 @@ type AnilistTitle = AnimeMangaTitleParts;
 type AnilistMediaRow = {
   idMal?: number | null;
   title?: AnilistTitle | null;
-  coverImage?: { medium?: string | null } | null;
+  coverImage?: { large?: string | null; medium?: string | null } | null;
   startDate?: { year?: number | null } | null;
   averageScore?: number | null;
 };
@@ -78,7 +78,7 @@ function anilistRowToSearchResult(
   return {
     id: String(row.idMal),
     title: label,
-    image: row.coverImage?.medium?.trim() || null,
+    image: row.coverImage?.large?.trim() || row.coverImage?.medium?.trim() || null,
     year,
     subtitle: null,
     score,
@@ -96,7 +96,7 @@ async function searchMediaAnilist(
       media(search: $search, type: $type, sort: SEARCH_MATCH, isAdult: false) {
         idMal
         title { romaji english native }
-        coverImage { medium }
+        coverImage { large medium }
         startDate { year }
         averageScore
       }

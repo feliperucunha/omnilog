@@ -32,6 +32,7 @@ type KitsuMediaAttrs = {
     tiny?: string | null;
     small?: string | null;
     medium?: string | null;
+    large?: string | null;
   } | null;
 };
 
@@ -106,9 +107,10 @@ export function kitsuCollectionToSearchResults(
     );
     const year = attrs.startDate?.slice(0, 4) || null;
     const image =
+      attrs.posterImage?.large?.trim() ||
+      attrs.posterImage?.medium?.trim() ||
       attrs.posterImage?.small?.trim() ||
       attrs.posterImage?.tiny?.trim() ||
-      attrs.posterImage?.medium?.trim() ||
       null;
     seen.add(malId);
     out.push({
