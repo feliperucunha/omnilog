@@ -1139,11 +1139,14 @@
   "boardGameMatchComplete": {
     "sessionLogged": "Session logged",
     "loggedWith": "Logged with {{app}}",
-    "shareTitle": "{{title}} — board game session"
+    "shareTitle": "{{title}} — board game session",
+    "morePlayers": "+{{count}} more"
   },
   "logComplete": {
     "logged": "Logged",
-    "loggedWith": "Logged with {{app}}"
+    "loggedWith": "Logged with {{app}}",
+    "saveImage": "Save image",
+    "imageSaved": "Image saved"
   },
   "logForm": {
     "review": "Review",

@@ -186,7 +186,7 @@ export function StarRating({
                 <Star
                   className={cn(
                     sizeClasses[size],
-                    "fill-transparent text-white/35"
+                    "fill-transparent text-[var(--color-light)]/45"
                   )}
                   strokeWidth={1.5}
                 />
@@ -261,7 +261,7 @@ export function StarRating({
                 <Star
                   className={cn(
                     sizeClasses[size],
-                    "fill-transparent text-white/35"
+                    "fill-transparent text-[var(--color-light)]/45"
                   )}
                   strokeWidth={1.5}
                 />
