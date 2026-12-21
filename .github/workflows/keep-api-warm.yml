@@ -1,0 +1,22 @@
+name: Keep API warm
+
+# Free-tier hosts scale the API to zero when idle, so the first visitor waits for a cold start.
+# Pinging /api/health on a schedule keeps it awake. Set the repository variable API_HEALTH_URL
+# (e.g. https://<app>.koyeb.app/api/health) to enable; without it every run is a no-op.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    if: ${{ vars.API_HEALTH_URL != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping health endpoint
+        env:
+          API_HEALTH_URL: ${{ vars.API_HEALTH_URL }}
+        run: curl --fail --silent --show-error --retry 3 --retry-delay 10 --max-time 60 "$API_HEALTH_URL"

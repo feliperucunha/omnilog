@@ -36,6 +36,7 @@ export function MyMarketListingsProvider({ children }: { children: ReactNode }) 
     try {
       const { data } = await apiFetchSWR<MyMarketListedLogIdsResponse>("/market/my/log-ids", {
         ttlMs: 60_000,
+        scope: "global",
         skipAuthRedirect: true,
       });
       setListedLogIds(data.data);

@@ -32,6 +32,7 @@ import { usePageTitle } from "@/contexts/PageTitleContext";
 import { useVisibleMediaTypes } from "@/contexts/VisibleMediaTypesContext";
 import { useMe } from "@/contexts/MeContext";
 import { useAuth } from "@/contexts/AuthContext";
+import { useKeptPaneActiveRef } from "@/contexts/KeptPaneContext";
 import {
   MEDIA_TYPES,
   type MediaType,
@@ -174,6 +175,7 @@ function FeedFilterPill({
 
 export function Dashboard() {
   const { t } = useLocale();
+  const paneActiveRef = useKeptPaneActiveRef();
   const { token } = useAuth();
   const { me } = useMe();
   const { visibleTypes, visibleTypesOrderReady } = useVisibleMediaTypes();
@@ -436,7 +438,7 @@ export function Dashboard() {
   }, [token]);
 
   useEffect(() => {
-    if (!visibleTypesOrderReady || visibleTypes.length === 0) return;
+    if (!isDashboardActive || !visibleTypesOrderReady || visibleTypes.length === 0) return;
     registerLogsPageCacheContext({
       mediaTypes: visibleTypes,
       tzOffsetMinutes,
@@ -447,7 +449,7 @@ export function Dashboard() {
       selectedCategory,
       new URLSearchParams(searchParamsKey)
     );
-  }, [visibleTypes, visibleTypesOrderReady, tzOffsetMinutes, selectedCategory, searchParamsKey]);
+  }, [isDashboardActive, visibleTypes, visibleTypesOrderReady, tzOffsetMinutes, selectedCategory, searchParamsKey]);
 
   useEffect(() => {
     fetchFollows();
@@ -522,13 +524,14 @@ export function Dashboard() {
 
   useEffect(() => {
     const onLogsInvalidated = () => {
+      if (!paneActiveRef.current) return;
       fetchCounts();
       fetchMilestones();
       fetchFeed();
     };
     window.addEventListener(LOGS_INVALIDATED_EVENT, onLogsInvalidated);
     return () => window.removeEventListener(LOGS_INVALIDATED_EVENT, onLogsInvalidated);
-  }, [fetchCounts, fetchMilestones, fetchFeed]);
+  }, [fetchCounts, fetchMilestones, fetchFeed, paneActiveRef]);
 
   /** When opening a friend from the feed, keep the same list filters as on the home category list (search, sort, status, collection). */
   const feedUserProfilePath = useCallback(
@@ -748,6 +751,7 @@ export function Dashboard() {
       {visibleTypes.length > 0 && libraryView === "shelves" && (
         <LibraryShelves
           types={visibleTypes}
+          ready={visibleTypesOrderReady}
           onOpenCategory={(type) => {
             setCategory(type);
             setLibraryView("logs");

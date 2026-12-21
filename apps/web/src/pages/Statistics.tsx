@@ -66,6 +66,7 @@ import { itemDetailPath } from "@/lib/itemRoutes";
 import { useLocale, type Locale } from "@/contexts/LocaleContext";
 import { usePageTitle } from "@/contexts/PageTitleContext";
 import { useVisibleMediaTypes } from "@/contexts/VisibleMediaTypesContext";
+import { useKeptPaneActiveRef } from "@/contexts/KeptPaneContext";
 import { logStatusBadgeClass, logStatusBorderClass } from "@/lib/logStatusColors";
 import {
   FINISHED_STATUSES,
@@ -848,6 +849,7 @@ function PaceBars({
 
 export function Statistics() {
   const { t, locale } = useLocale();
+  const paneActiveRef = useKeptPaneActiveRef();
   const { visibleTypes, visibleTypesOrderReady } = useVisibleMediaTypes();
   const { setPageTitle, setRightSlot, setBelowNavbar } = usePageTitle() ?? {};
   const isStatisticsActive = useLocation().pathname === "/statistics";
@@ -1470,13 +1472,14 @@ export function Statistics() {
 
   useEffect(() => {
     const onLogsInvalidated = () => {
+      if (!paneActiveRef.current) return;
       void fetchGamePlatformStats();
       void fetchHallOfFame();
       void fetchLogs();
     };
     window.addEventListener(LOGS_INVALIDATED_EVENT, onLogsInvalidated);
     return () => window.removeEventListener(LOGS_INVALIDATED_EVENT, onLogsInvalidated);
-  }, [fetchGamePlatformStats, fetchHallOfFame, fetchLogs]);
+  }, [fetchGamePlatformStats, fetchHallOfFame, fetchLogs, paneActiveRef]);
 
   const recapCategoryOptions = useMemo(
     () => [

@@ -49,6 +49,7 @@ import { useLocale } from "@/contexts/LocaleContext";
 import { usePageTitle } from "@/contexts/PageTitleContext";
 import { useVisibleMediaTypes } from "@/contexts/VisibleMediaTypesContext";
 import { useAuth } from "@/contexts/AuthContext";
+import { useKeptPaneActiveRef } from "@/contexts/KeptPaneContext";
 import { useMe } from "@/contexts/MeContext";
 import { getApiKeyProviderForMediaType } from "@/lib/apiKeyForMediaType";
 import { skipApiKeyMissingUi } from "@/lib/featureFlags";
@@ -149,6 +150,7 @@ type UserSearchResult = SearchPageUserResult;
 
 export function Search() {
   const { t } = useLocale();
+  const paneActiveRef = useKeptPaneActiveRef();
   const location = useLocation();
   const navigate = useNavigate();
   const [urlSearchParams] = useSearchParams();
@@ -539,10 +541,13 @@ export function Search() {
   }, [loadUserLogsForSearch]);
 
   useEffect(() => {
-    const refetch = () => loadUserLogsForSearch();
+    const refetch = () => {
+      if (!paneActiveRef.current) return;
+      loadUserLogsForSearch();
+    };
     window.addEventListener(LOGS_INVALIDATED_EVENT, refetch);
     return () => window.removeEventListener(LOGS_INVALIDATED_EVENT, refetch);
-  }, [loadUserLogsForSearch]);
+  }, [loadUserLogsForSearch, paneActiveRef]);
 
   useEffect(() => {
     if (searchFilter === SEARCH_USERS_TYPE || !RECOMMENDATION_MEDIA_TYPES.includes(mediaType)) {

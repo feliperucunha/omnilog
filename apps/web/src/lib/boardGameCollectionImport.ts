@@ -73,7 +73,9 @@ export async function startBoardGameCollectionImport(body: {
 }
 
 export async function getBoardGameCollectionImportJob(jobId: string): Promise<CollectionImportJobState> {
-  return apiFetch<CollectionImportJobState>(`/board-games/collection-import/${encodeURIComponent(jobId)}`);
+  return apiFetch<CollectionImportJobState>(`/board-games/collection-import/${encodeURIComponent(jobId)}`, {
+    scope: "global",
+  });
 }
 
 export type PollOptions = {

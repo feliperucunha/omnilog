@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { IN_PROGRESS_STATUSES, type Log, type MediaType } from "@geeklogs/shared";
-import { apiFetch } from "@/lib/api";
+import { apiFetchSWR, getCachedEntry, HEAVY_PAGE_TTL_MS } from "@/lib/api";
 import { itemDetailPath } from "@/lib/itemRoutes";
 import { getStatusLabel } from "@/lib/statusLabel";
 import { ItemImage } from "@/components/ItemImage";
@@ -13,11 +13,18 @@ import { Card } from "@/components/ui/card";
 const IN_PROGRESS = new Set<string>(IN_PROGRESS_STATUSES);
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
+function shelfPath(mediaType: MediaType): string {
+  return `/logs?mediaType=${encodeURIComponent(mediaType)}&sort=dateDesc&limit=12`;
+}
+
 export function LibraryShelves({
   types,
+  ready = true,
   onOpenCategory,
 }: {
   types: MediaType[];
+  /** False while the user's visible media types are still the defaults (avoids fetching every type). */
+  ready?: boolean;
   onOpenCategory: (type: MediaType) => void;
 }) {
   const { t } = useLocale();
@@ -26,30 +33,44 @@ export function LibraryShelves({
   const typeKey = types.join(",");
 
   useEffect(() => {
-    let cancelled = false;
+    if (!ready) return;
+    const controller = new AbortController();
     const requested = typeKey.length > 0 ? (typeKey.split(",") as MediaType[]) : [];
-    setLoading(true);
+    const cached = requested.map((mediaType) => [
+      mediaType,
+      getCachedEntry<{ data: Log[] }>("GET", shelfPath(mediaType))?.data.data,
+    ] as const);
+    const allCached = cached.every(([, logs]) => logs != null);
+    if (allCached) {
+      setByType(Object.fromEntries(cached) as Partial<Record<MediaType, Log[]>>);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     void (async () => {
       const pairs = await Promise.all(
         requested.map(async (mediaType) => {
           try {
-            const res = await apiFetch<{ data: Log[] }>(
-              `/logs?mediaType=${encodeURIComponent(mediaType)}&sort=dateDesc&limit=12`
-            );
-            return [mediaType, res.data ?? []] as const;
+            const { data } = await apiFetchSWR<{ data: Log[] }>(shelfPath(mediaType), {
+              ttlMs: HEAVY_PAGE_TTL_MS,
+              signal: controller.signal,
+              onUpdate: (fresh) => {
+                if (controller.signal.aborted) return;
+                setByType((prev) => ({ ...prev, [mediaType]: (fresh as { data: Log[] }).data ?? [] }));
+              },
+            });
+            return [mediaType, data.data ?? []] as const;
           } catch {
             return [mediaType, [] as Log[]] as const;
           }
         })
       );
-      if (cancelled) return;
+      if (controller.signal.aborted) return;
       setByType(Object.fromEntries(pairs) as Partial<Record<MediaType, Log[]>>);
       setLoading(false);
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, [typeKey]);
+    return () => controller.abort();
+  }, [typeKey, ready]);
 
   const allLogs = useMemo(() => types.flatMap((type) => byType[type] ?? []), [types, byType]);
   const continueLogs = allLogs.filter((log) => log.status != null && IN_PROGRESS.has(log.status)).slice(0, 8);
