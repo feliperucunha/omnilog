@@ -3,7 +3,7 @@ import {
   lazy,
   useEffect,
   useLayoutEffect,
-  useRef,
+  useMemo,
   useState,
   type ComponentType,
 } from "react";
@@ -13,10 +13,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Dashboard } from "@/pages/Dashboard";
 import { cn } from "@/lib/utils";
 import { consumeInterruptedRouteScope } from "@/lib/routeRequestScope";
-import { LOGS_INVALIDATED_EVENT } from "@/lib/api";
-import { KeptPaneActiveProvider } from "@/contexts/KeptPaneContext";
-
-const KEPT_PATHS = ["/search", "/dashboard", "/statistics"] as const;
+import { KeptPaneProvider } from "@/contexts/KeptPaneContext";
 
 const CHUNK_RELOAD_ONCE_KEY = "geeklogs_chunk_reload_once";
 
@@ -70,20 +67,23 @@ const KEEP_ALIVE_FILL_CLASS = `${KEEP_ALIVE_CLASS} min-h-0 flex-1`;
 
 function KeptPane({
   active,
+  resumeToken = 0,
   fill,
   children,
 }: {
   active: boolean;
+  resumeToken?: number;
   fill?: boolean;
   children: React.ReactNode;
 }) {
+  const paneState = useMemo(() => ({ active, resumeToken }), [active, resumeToken]);
   return (
     <div
       hidden={!active}
       className={cn(fill ? KEEP_ALIVE_FILL_CLASS : KEEP_ALIVE_CLASS, !active && "hidden")}
       aria-hidden={!active}
     >
-      <KeptPaneActiveProvider value={active}>
+      <KeptPaneProvider value={paneState}>
         <Suspense
           fallback={
             <div className="min-h-[28vh] animate-pulse rounded-xl bg-[var(--color-mid)]/10" aria-hidden />
@@ -91,7 +91,7 @@ function KeptPane({
         >
           {children}
         </Suspense>
-      </KeptPaneActiveProvider>
+      </KeptPaneProvider>
     </div>
   );
 }
@@ -129,29 +129,13 @@ export function AnimatedOutlet() {
   }, [token]);
 
   /**
-   * Hidden panes neither keep their in-flight requests (cancelled on leave) nor refetch on log
-   * mutations, so remount them on return when either happened; they repaint from the SWR cache.
+   * A hidden pane's in-flight requests are cancelled when the user leaves it. On return, Search
+   * resumes in place (it holds the typed query and results in memory); Dashboard and Statistics,
+   * which were still loading, remount and repaint from the URL and SWR cache.
    */
   const [paneGeneration, setPaneGeneration] = useState<Record<string, number>>({});
-  const stalePanesRef = useRef(new Set<string>());
-  const pathnameRef = useRef(location.pathname);
-  pathnameRef.current = location.pathname;
-
-  useEffect(() => {
-    const onLogsInvalidated = () => {
-      for (const path of KEPT_PATHS) {
-        if (path !== pathnameRef.current) stalePanesRef.current.add(path);
-      }
-    };
-    window.addEventListener(LOGS_INVALIDATED_EVENT, onLogsInvalidated);
-    return () => window.removeEventListener(LOGS_INVALIDATED_EVENT, onLogsInvalidated);
-  }, []);
-
   useLayoutEffect(() => {
-    if (!isKept) return;
-    const interrupted = consumeInterruptedRouteScope(location.pathname);
-    const stale = stalePanesRef.current.delete(location.pathname);
-    if (!interrupted && !stale) return;
+    if (!isKept || !consumeInterruptedRouteScope(location.pathname)) return;
     setPaneGeneration((prev) => ({
       ...prev,
       [location.pathname]: (prev[location.pathname] ?? 0) + 1,
@@ -161,7 +145,7 @@ export function AnimatedOutlet() {
   return (
     <>
       {seenSearch ? (
-        <KeptPane key={`search-${paneGeneration["/search"] ?? 0}`} active={isSearch} fill>
+        <KeptPane active={isSearch} resumeToken={paneGeneration["/search"] ?? 0} fill>
           <Search />
         </KeptPane>
       ) : null}

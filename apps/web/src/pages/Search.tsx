@@ -49,7 +49,7 @@ import { useLocale } from "@/contexts/LocaleContext";
 import { usePageTitle } from "@/contexts/PageTitleContext";
 import { useVisibleMediaTypes } from "@/contexts/VisibleMediaTypesContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { useKeptPaneActiveRef } from "@/contexts/KeptPaneContext";
+import { useKeptPaneResumeToken, useWindowEventWhileVisible } from "@/contexts/KeptPaneContext";
 import { useMe } from "@/contexts/MeContext";
 import { getApiKeyProviderForMediaType } from "@/lib/apiKeyForMediaType";
 import { skipApiKeyMissingUi } from "@/lib/featureFlags";
@@ -150,7 +150,7 @@ type UserSearchResult = SearchPageUserResult;
 
 export function Search() {
   const { t } = useLocale();
-  const paneActiveRef = useKeptPaneActiveRef();
+  const resumeToken = useKeptPaneResumeToken();
   const location = useLocation();
   const navigate = useNavigate();
   const [urlSearchParams] = useSearchParams();
@@ -538,16 +538,17 @@ export function Search() {
 
   useEffect(() => {
     return loadUserLogsForSearch();
-  }, [loadUserLogsForSearch]);
+  }, [loadUserLogsForSearch, resumeToken]);
 
+  /** A search cancelled because the user left the page is re-run when they come back. */
+  const handledResumeTokenRef = useRef(resumeToken);
   useEffect(() => {
-    const refetch = () => {
-      if (!paneActiveRef.current) return;
-      loadUserLogsForSearch();
-    };
-    window.addEventListener(LOGS_INVALIDATED_EVENT, refetch);
-    return () => window.removeEventListener(LOGS_INVALIDATED_EVENT, refetch);
-  }, [loadUserLogsForSearch, paneActiveRef]);
+    if (resumeToken === handledResumeTokenRef.current) return;
+    handledResumeTokenRef.current = resumeToken;
+    if (loading && hasSearched && query.trim()) void runSearch(query);
+  }, [resumeToken, loading, hasSearched, query, runSearch]);
+
+  useWindowEventWhileVisible(LOGS_INVALIDATED_EVENT, loadUserLogsForSearch);
 
   useEffect(() => {
     if (searchFilter === SEARCH_USERS_TYPE || !RECOMMENDATION_MEDIA_TYPES.includes(mediaType)) {
@@ -600,7 +601,7 @@ export function Search() {
     return () => {
       controller.abort();
     };
-  }, [mediaType, searchFilter, token, recRefreshNonce, boardGameProvider, recLoadedByMediaType]);
+  }, [mediaType, searchFilter, token, recRefreshNonce, boardGameProvider, recLoadedByMediaType, resumeToken]);
 
   useEffect(() => {
     if (searchFilter === SEARCH_USERS_TYPE || !BROWSE_MEDIA_TYPES.includes(mediaType)) {
@@ -656,7 +657,7 @@ export function Search() {
     return () => {
       controller.abort();
     };
-  }, [mediaType, searchFilter, token, browseRefreshNonce, boardGameProvider, browseLoadedByMediaType]);
+  }, [mediaType, searchFilter, token, browseRefreshNonce, boardGameProvider, browseLoadedByMediaType, resumeToken]);
 
   const handleSearch = async (e: React.FormEvent) => {
     setHasSearched(true);
