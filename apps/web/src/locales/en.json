@@ -1143,7 +1143,9 @@
   },
   "logComplete": {
     "logged": "Logged",
-    "loggedWith": "Logged with {{app}}"
+    "loggedWith": "Logged with {{app}}",
+    "saveImage": "Save image",
+    "imageSaved": "Image saved"
   },
   "logForm": {
     "review": "Review",

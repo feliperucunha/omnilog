@@ -1122,7 +1122,9 @@
   },
   "logComplete": {
     "logged": "Registrado",
-    "loggedWith": "Registrado con {{app}}"
+    "loggedWith": "Registrado con {{app}}",
+    "saveImage": "Guardar imagen",
+    "imageSaved": "Imagen guardada"
   },
   "logForm": {
     "review": "Reseña",

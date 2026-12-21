@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+import { resolveShareBandHeight, shareArtworkBandHeight, wrapText } from "./logCompleteShareImage";
+
+/** 10px per character. */
+const measure = (s: string) => s.length * 10;
+
+describe("wrapText", () => {
+  it("wraps on word boundaries", () => {
+    expect(wrapText("the quick brown fox", 100, measure, 5)).toEqual(["the quick", "brown fox"]);
+  });
+
+  it("keeps explicit newlines and collapses blank-line runs", () => {
+    expect(wrapText("one\n\n\n\ntwo", 100, measure, 5)).toEqual(["one", "", "two"]);
+  });
+
+  it("breaks words longer than the line", () => {
+    expect(wrapText("abcdefghijklmnop", 50, measure, 5)).toEqual(["abcde", "fghij", "klmno", "p"]);
+  });
+
+  it("ellipsizes the last visible line", () => {
+    const lines = wrapText("aaaa bbbb cccc dddd eeee", 90, measure, 2);
+    expect(lines).toHaveLength(2);
+    expect(lines[1].endsWith("…")).toBe(true);
+    expect(measure(lines[1])).toBeLessThanOrEqual(90);
+  });
+
+  it("does not end on a blank line when truncating", () => {
+    expect(wrapText("one\n\ntwo three four", 50, measure, 2)).toEqual(["one…"]);
+  });
+
+  it("returns nothing for zero lines", () => {
+    expect(wrapText("hello", 100, measure, 0)).toEqual([]);
+  });
+});
+
+describe("shareArtworkBandHeight", () => {
+  it("lets portrait art grow tallest", () => {
+    expect(shareArtworkBandHeight(2 / 3, 840).max).toBeGreaterThan(shareArtworkBandHeight(1, 840).max);
+    expect(shareArtworkBandHeight(1, 840).max).toBeGreaterThan(shareArtworkBandHeight(16 / 9, 840).max);
+  });
+
+  it("caps landscape art near its full-width height", () => {
+    expect(shareArtworkBandHeight(21 / 9, 840).max).toBe(Math.round(840 / (21 / 9)) + 96 + 120);
+    expect(shareArtworkBandHeight(16 / 9, 840).max).toBe(680);
+  });
+});
+
+describe("resolveShareBandHeight", () => {
+  const bounds = { min: 500, max: 860 };
+
+  it("grows into free space up to the max", () => {
+    expect(resolveShareBandHeight(bounds, 1230, 300)).toBe(860);
+    expect(resolveShareBandHeight(bounds, 1230, 600)).toBe(630);
+  });
+
+  it("never shrinks below the min, even with lots of text", () => {
+    expect(resolveShareBandHeight(bounds, 1230, 1000)).toBe(500);
+  });
+});

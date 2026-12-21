@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence } from "framer-motion";
 import type { LogCompleteState } from "@/components/ItemReviewForm";
-import { LogCompleteModal } from "@/components/LogCompleteModal";
+import { LogCompleteDialog } from "@/components/LogCompleteDialog";
 import * as storage from "@/lib/storage";
 
 export const SHOW_COMPLETE_MODAL_STORAGE_KEY = "geeklogs-showCompleteModal";
@@ -51,7 +51,7 @@ export function LogCompleteProvider({ children }: { children: ReactNode }) {
       {children}
       <AnimatePresence mode="wait">
         {state != null && (
-          <LogCompleteModal key="log-complete" state={state} onClose={closeLogComplete} />
+          <LogCompleteDialog key="log-complete" state={state} onClose={closeLogComplete} />
         )}
       </AnimatePresence>
     </LogCompleteContext.Provider>
