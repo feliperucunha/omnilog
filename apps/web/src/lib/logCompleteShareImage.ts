@@ -2,6 +2,13 @@ import { drawAmbientCanvas } from "@/lib/canvasImage";
 
 export type StatusTone = "completed" | "inProgress" | "dropped" | "neutral";
 
+export interface SharePlayerRow {
+  name: string;
+  /** Preformatted score ("42 pts"), or null when unscored. */
+  score: string | null;
+  winner: boolean;
+}
+
 export interface LogCompleteShareContent {
   title: string;
   statusLabel: string;
@@ -13,6 +20,10 @@ export interface LogCompleteShareContent {
   footer: string;
   /** Emoji shown when there is no artwork. */
   placeholderGlyph: string;
+  /** Board-game match: one row per player. */
+  players?: SharePlayerRow[];
+  /** Label for the overflow row, given the number of hidden players. */
+  morePlayersLabel?: (count: number) => string;
 }
 
 export interface LogCompleteShareRenderInput {
@@ -94,6 +105,28 @@ export function shareArtworkBandHeight(aspect: number | null, contentWidth: numb
   return { min: 500, max: 860 };
 }
 
+export const PLAYER_ROW_H = 62;
+export const PLAYER_ROW_GAP = 10;
+/** With a player list the artwork band may shrink this far so the result stays readable. */
+const MATCH_BAND_MIN = 300;
+const PLAYERS_TOP_GAP = 30;
+
+export function playerRowsHeight(rows: number): number {
+  return rows > 0 ? PLAYERS_TOP_GAP + rows * PLAYER_ROW_H + (rows - 1) * PLAYER_ROW_GAP : 0;
+}
+
+/**
+ * Rows to draw for `total` players within `room` px. When they don't all fit, the last visible
+ * row becomes a "+N more" row, so `overflow` is the number of players it stands for.
+ */
+export function fitPlayerRows(total: number, room: number): { shown: number; overflow: number } {
+  if (total <= 0) return { shown: 0, overflow: 0 };
+  const capacity = Math.max(0, Math.floor((room - PLAYERS_TOP_GAP + PLAYER_ROW_GAP) / (PLAYER_ROW_H + PLAYER_ROW_GAP)));
+  if (capacity >= total) return { shown: total, overflow: 0 };
+  if (capacity <= 1) return { shown: 0, overflow: total };
+  return { shown: capacity - 1, overflow: total - (capacity - 1) };
+}
+
 /** Band height for the free space left by the text (`textHeight` includes the review lines we want to show). */
 export function resolveShareBandHeight(
   bounds: { min: number; max: number },
@@ -111,6 +144,8 @@ interface Palette {
   divider: string;
   backdropTint: string;
   bandTint: string;
+  rowBg: string;
+  rowBorder: string;
   starEmpty: string;
   fallbackA: string;
   fallbackB: string;
@@ -126,6 +161,8 @@ const PALETTES: Record<"light" | "dark", Palette> = {
     divider: "rgba(255,255,255,0.1)",
     backdropTint: "rgba(9,9,11,0.55)",
     bandTint: "rgba(9,9,11,0.35)",
+    rowBg: "rgba(255,255,255,0.05)",
+    rowBorder: "rgba(255,255,255,0.1)",
     starEmpty: "rgba(255,255,255,0.18)",
     fallbackA: "#27272a",
     fallbackB: "#0f0f12",
@@ -144,6 +181,8 @@ const PALETTES: Record<"light" | "dark", Palette> = {
     divider: "rgba(15,23,42,0.1)",
     backdropTint: "rgba(255,255,255,0.5)",
     bandTint: "rgba(255,255,255,0.18)",
+    rowBg: "rgba(15,23,42,0.035)",
+    rowBorder: "rgba(15,23,42,0.1)",
     starEmpty: "rgba(15,23,42,0.14)",
     fallbackA: "#e2e8f0",
     fallbackB: "#f8fafc",
@@ -219,6 +258,29 @@ function drawStars(ctx: CanvasRenderingContext2D, x: number, y: number, size: nu
       ctx.restore();
     }
   }
+}
+
+/** Lucide "trophy" (24×24 viewBox), stroked in amber. */
+const TROPHY_PATHS = [
+  "M6 9H4.5a2.5 2.5 0 0 1 0-5H6",
+  "M18 9h1.5a2.5 2.5 0 0 0 0-5H18",
+  "M4 22h16",
+  "M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22",
+  "M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22",
+  "M18 2H6v7a6 6 0 0 0 12 0V2Z",
+];
+
+function drawTrophy(ctx: CanvasRenderingContext2D, x: number, y: number, size: number): void {
+  if (typeof Path2D === "undefined") return;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(size / 24, size / 24);
+  ctx.strokeStyle = "#fbbf24";
+  ctx.lineWidth = 2;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (const d of TROPHY_PATHS) ctx.stroke(new Path2D(d));
+  ctx.restore();
 }
 
 /** Cover-fills a rect with the artwork downsampled to a few pixels: a cheap, filter-free blur. */
@@ -312,13 +374,23 @@ export async function renderLogCompleteShareImage(input: LogCompleteShareRenderI
   const reviewGap = allReview.length ? 30 : 0;
   fixedText += reviewGap + 28;
 
+  const players = content.players ?? [];
   const aspect = artwork ? artwork.naturalWidth / artwork.naturalHeight : null;
-  const band = shareArtworkBandHeight(aspect, contentW);
+  const artBand = shareArtworkBandHeight(aspect, contentW);
+  const band = players.length > 0 ? { min: Math.min(artBand.min, MATCH_BAND_MIN), max: artBand.max } : artBand;
   const textRoom = (bandH: number) => cardH - bandH - fixedText - FOOTER_H;
   const wantedReviewLines = Math.min(allReview.length, 8);
-  const bandH = resolveShareBandHeight(band, cardH, fixedText + FOOTER_H + wantedReviewLines * REVIEW_LH);
+  const wantedPlayerRows = Math.min(players.length, 8);
+  const bandH = resolveShareBandHeight(
+    band,
+    cardH,
+    fixedText + FOOTER_H + playerRowsHeight(wantedPlayerRows) + wantedReviewLines * REVIEW_LH
+  );
+  const playerFit = fitPlayerRows(players.length, textRoom(bandH));
+  const playerRows = playerFit.shown + (playerFit.overflow > 0 ? 1 : 0);
+  const reviewRoom = textRoom(bandH) - playerRowsHeight(playerRows);
   const reviewLines = allReview.length
-    ? wrapText(content.review, contentW, measureWith(reviewFont), Math.max(0, Math.floor(textRoom(bandH) / REVIEW_LH)))
+    ? wrapText(content.review, contentW, measureWith(reviewFont), Math.max(0, Math.floor(reviewRoom / REVIEW_LH)))
     : [];
 
   // Artwork band
@@ -413,6 +485,67 @@ export async function renderLogCompleteShareImage(input: LogCompleteShareRenderI
       ctx.fillText(line, contentX, y + 30);
       y += 40;
     }
+  }
+
+  if (playerRows > 0) {
+    y += PLAYERS_TOP_GAP;
+    const nameFont = `500 29px ${FONT_BODY}`;
+    const scoreFont = `500 26px ${FONT_BODY}`;
+    const TROPHY = 28;
+    const rows: (SharePlayerRow | { more: number })[] = players.slice(0, playerFit.shown);
+    if (playerFit.overflow > 0) rows.push({ more: playerFit.overflow });
+    for (const row of rows) {
+      const rowR = 18;
+      if ("more" in row) {
+        roundRectPath(ctx, contentX, y, contentW, PLAYER_ROW_H, rowR);
+        ctx.fillStyle = p.rowBg;
+        ctx.fill();
+        ctx.font = scoreFont;
+        ctx.fillStyle = p.muted;
+        ctx.textBaseline = "middle";
+        const label = content.morePlayersLabel?.(row.more) ?? `+${row.more}`;
+        ctx.fillText(label, contentX + 26, y + PLAYER_ROW_H / 2 + 1, contentW - 52);
+      } else {
+        roundRectPath(ctx, contentX + 1, y + 1, contentW - 2, PLAYER_ROW_H - 2, rowR);
+        if (row.winner) {
+          const g = ctx.createLinearGradient(contentX, 0, contentX + contentW, 0);
+          g.addColorStop(0, "rgba(245,158,11,0.18)");
+          g.addColorStop(1, "rgba(245,158,11,0.02)");
+          ctx.fillStyle = g;
+        } else {
+          ctx.fillStyle = p.rowBg;
+        }
+        ctx.fill();
+        ctx.strokeStyle = row.winner ? "rgba(251,191,36,0.45)" : p.rowBorder;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        const midY = y + PLAYER_ROW_H / 2;
+        let right = contentX + contentW - 24;
+        if (row.winner) {
+          drawTrophy(ctx, right - TROPHY, midY - TROPHY / 2, TROPHY);
+          right -= TROPHY + 14;
+        }
+        ctx.textBaseline = "middle";
+        if (row.score) {
+          ctx.font = scoreFont;
+          ctx.fillStyle = p.muted;
+          ctx.textAlign = "right";
+          ctx.fillText(row.score, right, midY + 1);
+          ctx.textAlign = "left";
+          right -= ctx.measureText(row.score).width + 20;
+        }
+        ctx.font = nameFont;
+        ctx.fillStyle = p.text;
+        const nameX = contentX + 26;
+        const name = wrapText(row.name, Math.max(40, right - nameX), measureWith(nameFont), 1)[0] ?? "";
+        ctx.font = nameFont;
+        ctx.fillText(name, nameX, midY + 1);
+      }
+      ctx.textBaseline = "alphabetic";
+      y += PLAYER_ROW_H + PLAYER_ROW_GAP;
+    }
+    y -= PLAYER_ROW_GAP;
   }
 
   if (reviewLines.length) {

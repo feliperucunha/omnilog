@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { motion, useIsPresent } from "framer-motion";
-import { Download, Loader2, Share2, X } from "lucide-react";
+import { Calendar, Clock, Download, Loader2, Share2, Trophy, X } from "lucide-react";
 import { toast } from "sonner";
-import { COMPLETED_STATUSES, IN_PROGRESS_STATUSES, SPEND_TRACKED_MEDIA_TYPES } from "@geeklogs/shared";
+import {
+  COMPLETED_STATUSES,
+  DEFAULT_BOARD_GAME_SESSION_DURATION_HOURS,
+  IN_PROGRESS_STATUSES,
+  SPEND_TRACKED_MEDIA_TYPES,
+  type BoardGameMatch,
+  type BoardGameSessionDurationHours,
+} from "@geeklogs/shared";
 import type { LogCompleteState } from "@/components/ItemReviewForm";
 import { StarRating } from "@/components/StarRating";
 import { Logo, getLogoSrc } from "@/components/Logo";
@@ -12,6 +19,7 @@ import { useAndroidOverlayBack } from "@/hooks/useAndroidOverlayBack";
 import { isCapacitorNative } from "@/lib/androidOverlayBack";
 import { overlayVariants, modalContentVariants } from "@/lib/animations";
 import { boardGameOwnershipFromBooleans } from "@/lib/boardGameOwnership";
+import { boardGameSessionDurationLabel } from "@/lib/boardGameSessionDuration";
 import { triggerImpact } from "@/lib/capacitorHaptics";
 import { computeArtworkAmbient, loadCanvasSafeImage, loadImage, type ArtworkAmbient } from "@/lib/canvasImage";
 import {
@@ -24,7 +32,7 @@ import {
 } from "@/lib/completionArtwork";
 import { showErrorToast } from "@/lib/errorToast";
 import { gradeToStars } from "@/lib/gradeStars";
-import { renderLogCompleteShareImage, type StatusTone } from "@/lib/logCompleteShareImage";
+import { renderLogCompleteShareImage, type SharePlayerRow, type StatusTone } from "@/lib/logCompleteShareImage";
 import { getMediaBadgeIcon } from "@/lib/mediaBadgeIcons";
 import { canShareImageFiles, shareImageFile } from "@/lib/shareImageFile";
 import { getStatusLabel } from "@/lib/statusLabel";
@@ -32,7 +40,16 @@ import { cn } from "@/lib/utils";
 
 interface LogCompleteDialogProps {
   state: LogCompleteState;
+  /** Board-game session being shared: replaces the status/review with the match result. */
+  match?: BoardGameMatch | null;
   onClose: () => void;
+}
+
+function isSameLocalDay(iso: string): boolean {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return false;
+  const now = new Date();
+  return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
 }
 
 type NaturalSize = { width: number; height: number };
@@ -201,10 +218,10 @@ function Animated({
 const STACKED_PAD = { top: 60, x: 20, bottom: 22 };
 const SIDE_PAD = { top: 32, x: 32, bottom: 32 };
 
-export function LogCompleteDialog({ state, onClose }: LogCompleteDialogProps) {
+export function LogCompleteDialog({ state, match = null, onClose }: LogCompleteDialogProps) {
   const isPresent = useIsPresent();
   useAndroidOverlayBack(isPresent, onClose);
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const { colorScheme } = useTheme();
   const isLight = colorScheme === "light";
   const [native] = useState(() => isCapacitorNative());
@@ -214,15 +231,44 @@ export function LogCompleteDialog({ state, onClose }: LogCompleteDialogProps) {
   const artworkSource = useMemo(() => resolveCompletionArtwork(image, mediaType), [image, mediaType]);
   const art = useCompletionArtwork(artworkSource);
 
-  const tone = statusTone(status);
-  const statusLabel = status ? getStatusLabel(t, status, mediaType) : t("logComplete.logged");
+  const tone: StatusTone = match ? "completed" : statusTone(status);
+  const statusLabel = match
+    ? t("boardGameMatchComplete.sessionLogged")
+    : status
+      ? getStatusLabel(t, status, mediaType)
+      : t("logComplete.logged");
   const stars = grade != null ? gradeToStars(grade) : null;
-  const reviewText = review?.trim() ?? "";
+  const reviewText = match ? "" : (review?.trim() ?? "");
   const footerText = t("logComplete.loggedWith", { app: t("app.name") });
-  const placeholderGlyph = getMediaBadgeIcon(mediaType ?? "");
+  const placeholderGlyph = getMediaBadgeIcon(mediaType ?? "boardgames");
+
+  const matchInfo = useMemo(() => {
+    if (!match) return null;
+    const played = new Date(match.playedAt);
+    const date = isSameLocalDay(match.playedAt)
+      ? t("boardGameMatches.today")
+      : Number.isNaN(played.getTime())
+        ? match.playedAt
+        : played.toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" });
+    const hours = (match.durationHours ?? DEFAULT_BOARD_GAME_SESSION_DURATION_HOURS) as BoardGameSessionDurationHours;
+    const players: SharePlayerRow[] = match.players
+      .filter((p) => p.name.trim() !== "")
+      .map((p) => ({
+        name: p.name.trim(),
+        score: p.score != null ? `${p.score} ${t("boardGameMatches.points")}` : null,
+        winner: p.winner,
+      }));
+    return { date, duration: boardGameSessionDurationLabel(hours, t), players };
+  }, [match, locale, t]);
 
   const meta = useMemo(() => {
     const items: string[] = [];
+    if (matchInfo) {
+      items.push(matchInfo.date);
+      if (matchInfo.duration) items.push(matchInfo.duration);
+      if (matchesPlayed != null && matchesPlayed > 0) items.push(`${t("itemReviewForm.matchesPlayed")}: ${matchesPlayed}`);
+      return items;
+    }
     const tracksOwnership = mediaType != null && (SPEND_TRACKED_MEDIA_TYPES as readonly string[]).includes(mediaType);
     if (tracksOwnership && (own != null || wantToBuy != null || sold != null)) {
       const mode = boardGameOwnershipFromBooleans(own, wantToBuy, sold);
@@ -240,7 +286,7 @@ export function LogCompleteDialog({ state, onClose }: LogCompleteDialogProps) {
       items.push(`${t("itemReviewForm.matchesPlayed")}: ${matchesPlayed}`);
     }
     return items;
-  }, [mediaType, own, wantToBuy, sold, matchesPlayed, t]);
+  }, [matchInfo, mediaType, own, wantToBuy, sold, matchesPlayed, t]);
 
   const aspect = art.natural ? art.natural.width / art.natural.height : (artworkSource?.expectedAspect ?? 2 / 3);
   const shape = artworkShape(aspect);
@@ -257,9 +303,13 @@ export function LogCompleteDialog({ state, onClose }: LogCompleteDialogProps) {
   const dpr = typeof window !== "undefined" ? window.devicePixelRatio : 1;
   const renderCap = artworkMaxRenderSize(art.natural, dpr);
   const fitHeight = `calc((100cqw - ${pad.x * 2}px) / ${aspect.toFixed(4)} + ${pad.top + pad.bottom}px)`;
+  // A match result needs room for its player list, so the artwork yields more of the card.
+  const stageBounds = match ? { min: "min(150px, 24dvh)", max: "min(34dvh, 380px)" } : { min: "min(200px, 34dvh)", max: "min(52dvh, 560px)" };
   const stackedStageHeight = hasArtwork
-    ? `clamp(min(200px, 34dvh), ${renderCap ? `min(${fitHeight}, ${renderCap.maxHeight + pad.top + pad.bottom}px)` : fitHeight}, min(52dvh, 560px))`
-    : "clamp(170px, 30dvh, 240px)";
+    ? `clamp(${stageBounds.min}, ${renderCap ? `min(${fitHeight}, ${renderCap.maxHeight + pad.top + pad.bottom}px)` : fitHeight}, ${stageBounds.max})`
+    : match
+      ? "clamp(130px, 22dvh, 190px)"
+      : "clamp(170px, 30dvh, 240px)";
   const [stageRef, stageSize] = useElementSize<HTMLDivElement>();
   const artworkBox = useMemo(() => {
     if (!stageSize) return null;
@@ -284,8 +334,19 @@ export function LogCompleteDialog({ state, onClose }: LogCompleteDialogProps) {
   const [sharing, setSharing] = useState(false);
   const canShareFiles = useMemo(() => canShareImageFiles(), []);
   const shareContent = useMemo(
-    () => ({ title, statusLabel, statusTone: tone, stars, meta, review: reviewText, footer: footerText, placeholderGlyph }),
-    [title, statusLabel, tone, stars, meta, reviewText, footerText, placeholderGlyph]
+    () => ({
+      title,
+      statusLabel,
+      statusTone: tone,
+      stars,
+      meta,
+      review: reviewText,
+      footer: footerText,
+      placeholderGlyph,
+      players: matchInfo?.players,
+      morePlayersLabel: (count: number) => t("boardGameMatchComplete.morePlayers", { count: String(count) }),
+    }),
+    [title, statusLabel, tone, stars, meta, reviewText, footerText, placeholderGlyph, matchInfo, t]
   );
   const buildShareBlob = useCallback(async (): Promise<Blob> => {
     const logo = await loadImage(getLogoSrc(colorScheme), false).catch(() => null);
@@ -319,8 +380,8 @@ export function LogCompleteDialog({ state, onClose }: LogCompleteDialogProps) {
       const blob = shareBlob ?? (await buildShareBlob());
       const safeTitle = title.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "log";
       const outcome = await shareImageFile(blob, {
-        fileName: `${safeTitle.toLowerCase()}-geeklogs.png`,
-        title: footerText,
+        fileName: `${safeTitle.toLowerCase()}${match ? "-match" : ""}-geeklogs.png`,
+        title: match ? t("boardGameMatchComplete.shareTitle", { title }) : footerText,
       });
       if (outcome === "shared") triggerImpact("light");
       if (outcome === "downloaded") toast.success(t("logComplete.imageSaved"));
@@ -338,6 +399,23 @@ export function LogCompleteDialog({ state, onClose }: LogCompleteDialogProps) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [moreBelow, setMoreBelow] = useState(false);
+  const updateMoreBelow = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setMoreBelow(el.scrollHeight - el.scrollTop - el.clientHeight > 4);
+  }, []);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    updateMoreBelow();
+    const ro = new ResizeObserver(updateMoreBelow);
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  }, [updateMoreBelow]);
 
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -428,8 +506,10 @@ export function LogCompleteDialog({ state, onClose }: LogCompleteDialogProps) {
   );
 
   const body = (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div
+        ref={scrollRef}
+        onScroll={updateMoreBelow}
         className={cn(
           "min-h-0 flex-1 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch]",
           sideBySide ? "px-8 pb-4 pt-16" : "px-5 pb-3 pt-2 sm:px-7"
@@ -457,15 +537,44 @@ export function LogCompleteDialog({ state, onClose }: LogCompleteDialogProps) {
         )}
         {meta.length > 0 && (
           <div className="mt-3 flex flex-wrap gap-2">
-            {meta.map((m) => (
-              <span
-                key={m}
-                className="rounded-full bg-[var(--color-mid)]/20 px-2.5 py-1 text-xs font-medium text-[var(--color-light)]"
-              >
-                {m}
-              </span>
-            ))}
+            {meta.map((m, i) => {
+              const Icon = matchInfo && i === 0 ? Calendar : matchInfo && m === matchInfo.duration ? Clock : null;
+              return (
+                <span
+                  key={m}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-mid)]/20 px-2.5 py-1 text-xs font-medium text-[var(--color-light)]"
+                >
+                  {Icon && <Icon className="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden />}
+                  {m}
+                </span>
+              );
+            })}
           </div>
+        )}
+        {matchInfo && matchInfo.players.length > 0 && (
+          <ul className="m-0 mt-4 flex list-none flex-col gap-1.5 p-0 sm:gap-2">
+            {matchInfo.players.map((p, i) => (
+              <li
+                key={`${p.name}-${i}`}
+                className={cn(
+                  "flex min-h-[40px] items-center justify-between gap-3 rounded-xl px-3.5 py-1.5 ring-1 ring-inset sm:min-h-[44px] sm:py-2",
+                  p.winner
+                    ? "bg-gradient-to-r from-amber-500/15 to-amber-500/[0.02] ring-amber-400/40"
+                    : "bg-[var(--color-mid)]/10 ring-[var(--color-mid)]/20"
+                )}
+              >
+                <span className="min-w-0 truncate text-sm font-medium text-[var(--color-lightest)]">{p.name}</span>
+                <span className="flex shrink-0 items-center gap-2">
+                  {p.score != null && (
+                    <span className="text-xs tabular-nums text-[var(--color-light)] sm:text-sm">{p.score}</span>
+                  )}
+                  {p.winner && (
+                    <Trophy className="h-4 w-4 text-amber-400" aria-label={t("boardGameMatches.winner")} />
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
         )}
         {reviewText !== "" && (
           <p className="mt-4 whitespace-pre-wrap break-words border-l-2 border-[var(--btn-gradient-start)]/60 pl-3 text-[0.9rem] leading-relaxed text-[var(--color-light)] [overflow-wrap:anywhere] md:text-[0.95rem]">
@@ -474,6 +583,13 @@ export function LogCompleteDialog({ state, onClose }: LogCompleteDialogProps) {
         )}
         </div>
       </div>
+      <div
+        className={cn(
+          "pointer-events-none relative z-[1] -mt-10 h-10 shrink-0 bg-gradient-to-t from-[var(--color-dark)] to-transparent transition-opacity duration-200",
+          moreBelow ? "opacity-100" : "opacity-0"
+        )}
+        aria-hidden
+      />
       <div
         className={cn(
           "flex shrink-0 items-center gap-2.5 border-t border-[var(--color-mid)]/25 py-3",

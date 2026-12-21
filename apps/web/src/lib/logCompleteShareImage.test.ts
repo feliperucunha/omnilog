@@ -1,5 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { resolveShareBandHeight, shareArtworkBandHeight, wrapText } from "./logCompleteShareImage";
+import {
+  fitPlayerRows,
+  playerRowsHeight,
+  resolveShareBandHeight,
+  shareArtworkBandHeight,
+  wrapText,
+} from "./logCompleteShareImage";
+
+describe("fitPlayerRows", () => {
+  it("shows every player when they fit", () => {
+    expect(fitPlayerRows(4, playerRowsHeight(4))).toEqual({ shown: 4, overflow: 0 });
+  });
+
+  it("turns the last fitting row into an overflow row", () => {
+    expect(fitPlayerRows(9, playerRowsHeight(5))).toEqual({ shown: 4, overflow: 5 });
+  });
+
+  it("collapses to a single overflow row when only one row fits", () => {
+    expect(fitPlayerRows(3, playerRowsHeight(1))).toEqual({ shown: 0, overflow: 3 });
+  });
+
+  it("handles no players", () => {
+    expect(fitPlayerRows(0, 1000)).toEqual({ shown: 0, overflow: 0 });
+  });
+});
 
 /** 10px per character. */
 const measure = (s: string) => s.length * 10;

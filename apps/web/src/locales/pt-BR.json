@@ -1139,7 +1139,8 @@
   "boardGameMatchComplete": {
     "sessionLogged": "Partida registrada",
     "loggedWith": "Registrado com {{app}}",
-    "shareTitle": "{{title}} — partida de board game"
+    "shareTitle": "{{title}} — partida de board game",
+    "morePlayers": "+{{count}} a mais"
   },
   "logComplete": {
     "logged": "Registrado",
