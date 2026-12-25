@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { IN_PROGRESS_STATUSES, type Log, type MediaType } from "@geeklogs/shared";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, LOGS_INVALIDATED_EVENT } from "@/lib/api";
 import { itemDetailPath } from "@/lib/itemRoutes";
 import { getStatusLabel } from "@/lib/statusLabel";
 import { ItemImage } from "@/components/ItemImage";
@@ -23,12 +23,21 @@ export function LibraryShelves({
   const { t } = useLocale();
   const [byType, setByType] = useState<Partial<Record<MediaType, Log[]>>>({});
   const [loading, setLoading] = useState(true);
+  const [reloadKey, setReloadKey] = useState(0);
+  const loadedTypeKeyRef = useRef<string | null>(null);
   const typeKey = types.join(",");
+
+  // The dashboard stays mounted while hidden, so log changes made elsewhere (Search, item pages) must reload the shelves.
+  useEffect(() => {
+    const onInvalidated = () => setReloadKey((k) => k + 1);
+    window.addEventListener(LOGS_INVALIDATED_EVENT, onInvalidated);
+    return () => window.removeEventListener(LOGS_INVALIDATED_EVENT, onInvalidated);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     const requested = typeKey.length > 0 ? (typeKey.split(",") as MediaType[]) : [];
-    setLoading(true);
+    if (loadedTypeKeyRef.current !== typeKey) setLoading(true);
     void (async () => {
       const pairs = await Promise.all(
         requested.map(async (mediaType) => {
@@ -43,13 +52,14 @@ export function LibraryShelves({
         })
       );
       if (cancelled) return;
+      loadedTypeKeyRef.current = typeKey;
       setByType(Object.fromEntries(pairs) as Partial<Record<MediaType, Log[]>>);
       setLoading(false);
     })();
     return () => {
       cancelled = true;
     };
-  }, [typeKey]);
+  }, [typeKey, reloadKey]);
 
   const allLogs = useMemo(() => types.flatMap((type) => byType[type] ?? []), [types, byType]);
   const continueLogs = allLogs.filter((log) => log.status != null && IN_PROGRESS.has(log.status)).slice(0, 8);
