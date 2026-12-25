@@ -5,7 +5,7 @@ import { coerceImageUrlString } from "@/lib/getHeroImageUrl";
 export function isBggGeekdoImageUrl(url: string | null | undefined): boolean {
   const s = coerceImageUrlString(url);
   if (!s) return false;
-  return /geekdo-image\.com/i.test(s);
+  return /geekdo-images?\.com/i.test(s);
 }
 
 /**

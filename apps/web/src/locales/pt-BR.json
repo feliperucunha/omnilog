@@ -1139,11 +1139,14 @@
   "boardGameMatchComplete": {
     "sessionLogged": "Partida registrada",
     "loggedWith": "Registrado com {{app}}",
-    "shareTitle": "{{title}} — partida de board game"
+    "shareTitle": "{{title}} — partida de board game",
+    "morePlayers": "+{{count}} a mais"
   },
   "logComplete": {
     "logged": "Registrado",
-    "loggedWith": "Registrado com {{app}}"
+    "loggedWith": "Registrado com {{app}}",
+    "saveImage": "Salvar imagem",
+    "imageSaved": "Imagem salva"
   },
   "logForm": {
     "review": "Resenha",

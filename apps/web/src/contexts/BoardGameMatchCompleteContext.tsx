@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence } from "framer-motion";
 import type { BoardGameMatchCompleteState } from "@/lib/boardGameMatchComplete";
-import { BoardGameMatchCompleteModal } from "@/components/BoardGameMatchCompleteModal";
+import { LogCompleteDialog } from "@/components/LogCompleteDialog";
 
 interface BoardGameMatchCompleteContextValue {
   showBoardGameMatchComplete: (state: BoardGameMatchCompleteState, onDismiss?: () => void) => void;
@@ -37,7 +37,12 @@ export function BoardGameMatchCompleteProvider({ children }: { children: ReactNo
       {children}
       <AnimatePresence mode="wait">
         {state != null && (
-          <BoardGameMatchCompleteModal key="board-game-match-complete" state={state} onClose={closeBoardGameMatchComplete} />
+          <LogCompleteDialog
+            key="board-game-match-complete"
+            state={{ ...state, mediaType: "boardgames" }}
+            match={state.match}
+            onClose={closeBoardGameMatchComplete}
+          />
         )}
       </AnimatePresence>
     </BoardGameMatchCompleteContext.Provider>
