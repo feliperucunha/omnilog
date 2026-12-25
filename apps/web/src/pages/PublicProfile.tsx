@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useMemo } from "react";
 import { Link, useParams, useSearchParams, Navigate } from "react-router-dom";
 import { motion } from "framer-motion";
+import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { apiFetch, apiFetchPublic } from "@/lib/api";
@@ -71,6 +72,8 @@ export function PublicProfile() {
   const [searchParams, setSearchParams] = useSearchParams();
   const categoryParam = searchParams.get("category");
   const [profile, setProfile] = useState<PublicProfileResponse | null>(null);
+  const [matchesOpen, setMatchesOpen] = useState(false);
+  useEffect(() => setMatchesOpen(false), [userId]);
   const [counts, setCounts] = useState<Record<MediaType, number> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -205,16 +208,18 @@ export function PublicProfile() {
     const ownQ = params.get("own") === "true";
     const wtbQ = params.get("wantToBuy") === "true";
     const genreParam = params.get("genre") ?? "";
+    const playersParam = params.get("players") ?? "";
     let collection: CollectionListFilter = "";
     if (ownQ) collection = "owned";
     else if (wtbQ) collection = "wantToBuy";
-    if (!statusParam && sortParam === "dateDesc" && !qParam && !collection && !genreParam) return undefined;
+    if (!statusParam && sortParam === "dateDesc" && !qParam && !collection && !genreParam && !playersParam) return undefined;
     return {
       status: statusParam,
       sort: sortParam,
       search: qParam,
       collection,
       genre: genreParam,
+      players: playersParam,
     };
   }, [searchParamsKey]);
 
@@ -341,17 +346,36 @@ export function PublicProfile() {
         (boardGameMatchesLoading || boardGameMatches.length > 0) && (
         <section
           aria-label={t("publicProfile.boardGamesMatchesSection")}
-          className="flex min-w-0 flex-col gap-4 overflow-hidden rounded-xl border border-[var(--color-category-border)] bg-[var(--color-category-bg)] p-4 shadow-[var(--shadow-category)]"
+          className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-[var(--color-category-border)] bg-[var(--color-category-bg)] shadow-[var(--shadow-category)]"
         >
           <h2 className="min-w-0 text-lg font-semibold text-[var(--color-lightest)]">
-            <OverflowMarquee>{t("publicProfile.boardGamesMatchesSection")}</OverflowMarquee>
+            <button
+              type="button"
+              onClick={() => setMatchesOpen((open) => !open)}
+              aria-expanded={matchesOpen}
+              aria-controls="public-profile-board-game-matches"
+              className="flex w-full min-w-0 items-center justify-between gap-3 p-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-mid)]"
+            >
+              <OverflowMarquee className="min-w-0 flex-1">{t("publicProfile.boardGamesMatchesSection")}</OverflowMarquee>
+              <ChevronDown
+                className={cn(
+                  "h-5 w-5 shrink-0 text-[var(--color-light)] transition-transform duration-200",
+                  matchesOpen && "rotate-180"
+                )}
+                aria-hidden
+              />
+            </button>
           </h2>
-          <BoardGameRecentStatsWidget
-            games={boardGameMatches}
-            loading={boardGameMatchesLoading}
-            t={t}
-            locale={locale}
-          />
+          {matchesOpen && (
+            <div id="public-profile-board-game-matches" className="min-w-0 px-4 pb-4">
+              <BoardGameRecentStatsWidget
+                games={boardGameMatches}
+                loading={boardGameMatchesLoading}
+                t={t}
+                locale={locale}
+              />
+            </div>
+          )}
         </section>
       )}
 
@@ -382,6 +406,8 @@ export function PublicProfile() {
                 else if (f.collection === "wantToBuy") next.set("wantToBuy", "true");
                 if (f.genre.trim()) next.set("genre", f.genre.trim());
                 else next.delete("genre");
+                if (f.players?.trim()) next.set("players", f.players.trim());
+                else next.delete("players");
                 return next;
               }, { replace: true });
             }}

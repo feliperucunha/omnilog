@@ -14,6 +14,7 @@ import {
   type PurchasePeriod,
 } from "../lib/purchaseFields.js";
 import { sanitizeText, SEARCH_QUERY_MAX_LENGTH } from "../lib/sanitize.js";
+import { boardGameExternalIdsForPlayers } from "../lib/boardGamePlayersFilter.js";
 import { computeGenreFacets, fetchLogsWithGenreFilter, LOG_GENRE_FILTER_MAX_LENGTH } from "../lib/logGenreList.js";
 import { ensureBoardGameWeightsForSort, isBoardGameWeightSort, resortLogsByWeight } from "../lib/backfillBoardGameWeight.js";
 import {
@@ -455,6 +456,15 @@ usersRouter.get("/:identifier/logs", async (req: Request<{ identifier: string }>
   );
   if (titleSearch) {
     where.title = { contains: titleSearch, mode: "insensitive" };
+  }
+
+  const playersExternalIds = await boardGameExternalIdsForPlayers(prisma, mediaType, req.query.players);
+  if (playersExternalIds) {
+    if (playersExternalIds.length === 0) {
+      res.json(usePagination ? { data: [], nextCursor: null } : []);
+      return;
+    }
+    where.externalId = { in: playersExternalIds };
   }
 
   const genreFilter = sanitizeText(
