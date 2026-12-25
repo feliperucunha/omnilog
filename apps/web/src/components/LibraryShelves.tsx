@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { IN_PROGRESS_STATUSES, type Log, type MediaType } from "@geeklogs/shared";
-import { apiFetchSWR, getCachedEntry, HEAVY_PAGE_TTL_MS } from "@/lib/api";
+import { apiFetchSWR, getCachedEntry, HEAVY_PAGE_TTL_MS, LOGS_INVALIDATED_EVENT } from "@/lib/api";
+import { useWindowEventWhileVisible } from "@/contexts/KeptPaneContext";
 import { itemDetailPath } from "@/lib/itemRoutes";
 import { getStatusLabel } from "@/lib/statusLabel";
 import { ItemImage } from "@/components/ItemImage";
@@ -30,7 +31,10 @@ export function LibraryShelves({
   const { t } = useLocale();
   const [byType, setByType] = useState<Partial<Record<MediaType, Log[]>>>({});
   const [loading, setLoading] = useState(true);
+  const [reloadKey, setReloadKey] = useState(0);
   const typeKey = types.join(",");
+
+  useWindowEventWhileVisible(LOGS_INVALIDATED_EVENT, () => setReloadKey((k) => k + 1));
 
   useEffect(() => {
     if (!ready) return;
@@ -70,7 +74,7 @@ export function LibraryShelves({
       setLoading(false);
     })();
     return () => controller.abort();
-  }, [typeKey, ready]);
+  }, [typeKey, ready, reloadKey]);
 
   const allLogs = useMemo(() => types.flatMap((type) => byType[type] ?? []), [types, byType]);
   const continueLogs = allLogs.filter((log) => log.status != null && IN_PROGRESS.has(log.status)).slice(0, 8);
