@@ -1629,6 +1629,20 @@ export function MediaLogs({
       {(embedded || readOnly) && (
         <div className="flex min-w-0 items-center gap-2">
           {categorySearchBar}
+          {readOnly && !hideFiltersButton && (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-11 shrink-0 rounded-full px-3.5"
+              onClick={() => setFiltersOpen(true)}
+              aria-label={t("mediaLogs.filters")}
+              title={t("mediaLogs.filters")}
+            >
+              <SlidersHorizontal className="size-4" aria-hidden />
+              <span className="max-md:sr-only">{t("mediaLogs.filters")}</span>
+              {activeFilterCount > 0 ? <span className="tabular-nums">{activeFilterCount}</span> : null}
+            </Button>
+          )}
           {logViewEnabled && !hideViewSelector && (
             <LogViewSelector value={logView} onValueChange={setLogView} />
           )}

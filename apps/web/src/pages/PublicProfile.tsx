@@ -205,16 +205,18 @@ export function PublicProfile() {
     const ownQ = params.get("own") === "true";
     const wtbQ = params.get("wantToBuy") === "true";
     const genreParam = params.get("genre") ?? "";
+    const playersParam = params.get("players") ?? "";
     let collection: CollectionListFilter = "";
     if (ownQ) collection = "owned";
     else if (wtbQ) collection = "wantToBuy";
-    if (!statusParam && sortParam === "dateDesc" && !qParam && !collection && !genreParam) return undefined;
+    if (!statusParam && sortParam === "dateDesc" && !qParam && !collection && !genreParam && !playersParam) return undefined;
     return {
       status: statusParam,
       sort: sortParam,
       search: qParam,
       collection,
       genre: genreParam,
+      players: playersParam,
     };
   }, [searchParamsKey]);
 
@@ -382,6 +384,8 @@ export function PublicProfile() {
                 else if (f.collection === "wantToBuy") next.set("wantToBuy", "true");
                 if (f.genre.trim()) next.set("genre", f.genre.trim());
                 else next.delete("genre");
+                if (f.players?.trim()) next.set("players", f.players.trim());
+                else next.delete("players");
                 return next;
               }, { replace: true });
             }}
