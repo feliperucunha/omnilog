@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { IN_PROGRESS_STATUSES, type Log, type MediaType } from "@geeklogs/shared";
 import { apiFetchSWR, getCachedEntry, HEAVY_PAGE_TTL_MS, LOGS_INVALIDATED_EVENT } from "@/lib/api";
@@ -32,6 +32,7 @@ export function LibraryShelves({
   const [byType, setByType] = useState<Partial<Record<MediaType, Log[]>>>({});
   const [loading, setLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
+  const loadedTypeKeyRef = useRef<string | null>(null);
   const typeKey = types.join(",");
 
   useWindowEventWhileVisible(LOGS_INVALIDATED_EVENT, () => setReloadKey((k) => k + 1));
@@ -48,7 +49,7 @@ export function LibraryShelves({
     if (allCached) {
       setByType(Object.fromEntries(cached) as Partial<Record<MediaType, Log[]>>);
       setLoading(false);
-    } else {
+    } else if (loadedTypeKeyRef.current !== typeKey) {
       setLoading(true);
     }
     void (async () => {
@@ -70,6 +71,7 @@ export function LibraryShelves({
         })
       );
       if (controller.signal.aborted) return;
+      loadedTypeKeyRef.current = typeKey;
       setByType(Object.fromEntries(pairs) as Partial<Record<MediaType, Log[]>>);
       setLoading(false);
     })();
