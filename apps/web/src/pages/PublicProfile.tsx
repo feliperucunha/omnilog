@@ -23,8 +23,12 @@ import {
 } from "@/pages/MediaLogs";
 import { OverflowMarquee } from "@/components/OverflowMarquee";
 import { StickyCategoryStrip } from "@/components/StickyCategoryStrip";
+import { CardViewChips } from "@/components/SegmentChip";
+import { useLogViewPreference } from "@/hooks/useLogViewPreference";
+import { useIsMobile } from "@/hooks/useMediaQuery";
+import { defaultPublicProfileLogView, toLogCardView } from "@/lib/logViewPreference";
 import { showErrorToast } from "@/lib/errorToast";
-import { LOG_LIST_CARD_GRID_DENSE } from "@/lib/logCardLayout";
+import { MARKET_LISTING_GRID } from "@/lib/logCardLayout";
 import { listStaggerItemClassName, listStaggerItemVariants, listStaggerParentProps } from "@/lib/motionPolicy";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -73,6 +77,8 @@ export function PublicProfile() {
   const categoryParam = searchParams.get("category");
   const [profile, setProfile] = useState<PublicProfileResponse | null>(null);
   const [matchesOpen, setMatchesOpen] = useState(false);
+  const isMobile = useIsMobile();
+  const [logView, setLogView] = useLogViewPreference("publicProfile", true, defaultPublicProfileLogView(isMobile));
   useEffect(() => setMatchesOpen(false), [userId]);
   const [counts, setCounts] = useState<Record<MediaType, number> | null>(null);
   const [loading, setLoading] = useState(true);
@@ -263,67 +269,40 @@ export function PublicProfile() {
   const showBoardGameMatchesSection = selectedCategory === "boardgames";
 
   return (
-    <>
-      {/* Category strip right below the navbar, full-bleed, sticky at top of scroll area */}
-      {visibleTypes.length > 0 && (
-        <div className="sticky top-0 z-20 shrink-0 border-b border-[var(--color-mid)]/30 bg-[var(--color-dark)]">
-          <StickyCategoryStrip
-            items={visibleTypes.map((type) => ({
-              value: type,
-              label: t(`nav.${type}`),
-              count: byType[type as MediaType] ?? 0,
-            }))}
-            selectedValue={selectedCategory}
-            onSelect={(v) => setCategory(v as MediaType)}
-            mobileOnly={false}
-            bare
-            aria-label={t("dashboard.category")}
-          />
-        </div>
-      )}
-      <div className="flex min-w-0 flex-col gap-8 overflow-x-hidden px-4 md:px-6 pt-4 md:pt-6 pb-4 md:pb-6">
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <div
-          role="heading"
-          aria-level={1}
-          className="min-w-0 text-xl font-bold text-[var(--color-lightest)] sm:text-2xl"
-        >
+    <div className="flex min-w-0 flex-col gap-8 overflow-x-hidden px-3.5 py-4 md:px-7 md:pb-12 md:pt-[18px]">
+      <div className="flex min-w-0 items-center justify-between gap-3">
+        <h1 className="page-title min-w-0 flex-1 text-[var(--color-lightest)]">
           <OverflowMarquee>{title}</OverflowMarquee>
-        </div>
+        </h1>
         {token && !isOwnProfile && (
-          <div className="flex shrink-0 items-center gap-2 self-start sm:self-center">
-            <Button
-              type="button"
-              variant={following ? "secondary" : "default"}
-              size="sm"
-              onClick={handleFollowClick}
-              disabled={followLoading}
-            >
-              {followLoading ? t("common.saving") : following ? t("social.following") : t("social.follow")}
-            </Button>
-          </div>
+          <Button
+            type="button"
+            variant={following ? "secondary" : "default"}
+            size="sm"
+            className="shrink-0"
+            onClick={handleFollowClick}
+            disabled={followLoading}
+          >
+            {followLoading ? t("common.saving") : following ? t("social.following") : t("social.follow")}
+          </Button>
         )}
       </div>
 
       {marketListings.length > 0 && (
-        <section
-          aria-label={t("publicProfile.marketSection")}
-          className="flex min-w-0 flex-col gap-4 overflow-hidden rounded-xl border border-[var(--color-category-border)] bg-[var(--color-category-bg)] p-4 shadow-[var(--shadow-category)]"
-        >
-          <div className="flex min-w-0 items-center justify-between gap-3">
+        <section aria-label={t("publicProfile.marketSection")} className="flex min-w-0 flex-col gap-3">
+          <div className="flex min-w-0 items-center justify-between gap-2">
             <h2 className="min-w-0 flex-1 text-lg font-semibold text-[var(--color-lightest)]">
               <OverflowMarquee>{t("publicProfile.marketSection")}</OverflowMarquee>
             </h2>
-            <Link
-              to={userStorePath(profile?.username?.trim() || profile?.id || userId || "")}
-              className="shrink-0 text-sm text-blue-500 hover:underline dark:text-blue-400"
-            >
-              {t("market.viewAllListings")}
-            </Link>
+            <Button asChild variant="ghost" size="sm" className="shrink-0">
+              <Link to={userStorePath(profile?.username?.trim() || profile?.id || userId || "")}>
+                {t("market.viewAllListings")}
+              </Link>
+            </Button>
           </div>
           <motion.div
             {...listStaggerParentProps}
-            className={cn(LOG_LIST_CARD_GRID_DENSE)}
+            className={cn(MARKET_LISTING_GRID)}
           >
             {marketListings.map((listing) => (
               <motion.div
@@ -342,52 +321,60 @@ export function PublicProfile() {
         </section>
       )}
 
-      {showBoardGameMatchesSection &&
-        (boardGameMatchesLoading || boardGameMatches.length > 0) && (
-        <section
-          aria-label={t("publicProfile.boardGamesMatchesSection")}
-          className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-[var(--color-category-border)] bg-[var(--color-category-bg)] shadow-[var(--shadow-category)]"
-        >
-          <h2 className="min-w-0 text-lg font-semibold text-[var(--color-lightest)]">
-            <button
-              type="button"
-              onClick={() => setMatchesOpen((open) => !open)}
-              aria-expanded={matchesOpen}
-              aria-controls="public-profile-board-game-matches"
-              className="flex w-full min-w-0 items-center justify-between gap-3 p-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-mid)]"
-            >
-              <OverflowMarquee className="min-w-0 flex-1">{t("publicProfile.boardGamesMatchesSection")}</OverflowMarquee>
-              <ChevronDown
-                className={cn(
-                  "h-5 w-5 shrink-0 text-[var(--color-light)] transition-transform duration-200",
-                  matchesOpen && "rotate-180"
-                )}
-                aria-hidden
-              />
-            </button>
-          </h2>
-          {matchesOpen && (
-            <div id="public-profile-board-game-matches" className="min-w-0 px-4 pb-4">
-              <BoardGameRecentStatsWidget
-                games={boardGameMatches}
-                loading={boardGameMatchesLoading}
-                t={t}
-                locale={locale}
-              />
+      {visibleTypes.length > 0 && (
+        <section aria-label={t("dashboard.category")} className="flex min-w-0 flex-col gap-4">
+          <CardViewChips value={toLogCardView(logView)} onChange={setLogView} />
+          <StickyCategoryStrip
+            items={visibleTypes.map((type) => ({
+              value: type,
+              label: t(`nav.${type}`),
+              count: byType[type as MediaType] ?? 0,
+            }))}
+            selectedValue={selectedCategory}
+            onSelect={(v) => setCategory(v as MediaType)}
+            mobileOnly={false}
+            bare
+            stickyTop=""
+            aria-label={t("dashboard.category")}
+          />
+          {showBoardGameMatchesSection &&
+            (boardGameMatchesLoading || boardGameMatches.length > 0) && (
+            <div className="flex min-w-0 flex-col gap-3">
+              <h2 className="min-w-0 text-lg font-semibold text-[var(--color-lightest)]">
+                <button
+                  type="button"
+                  onClick={() => setMatchesOpen((open) => !open)}
+                  aria-expanded={matchesOpen}
+                  aria-controls="public-profile-board-game-matches"
+                  className="flex w-full min-w-0 items-center gap-2 rounded-md py-1 text-left hover:bg-[var(--color-mid)]/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-mid)] max-md:min-h-[44px]"
+                >
+                  <OverflowMarquee className="min-w-0 flex-1">{t("publicProfile.boardGamesMatchesSection")}</OverflowMarquee>
+                  <ChevronDown
+                    className={cn(
+                      "h-5 w-5 shrink-0 text-[var(--color-light)] transition-transform duration-200",
+                      matchesOpen && "rotate-180"
+                    )}
+                    aria-hidden
+                  />
+                </button>
+              </h2>
+              {matchesOpen && (
+                <div id="public-profile-board-game-matches" className="min-w-0">
+                  <BoardGameRecentStatsWidget
+                    games={boardGameMatches}
+                    loading={boardGameMatchesLoading}
+                    t={t}
+                    locale={locale}
+                  />
+                </div>
+              )}
             </div>
           )}
-        </section>
-      )}
-
-      {visibleTypes.length > 0 && (
-        <section
-          aria-label={t("dashboard.category")}
-          className="flex min-w-0 flex-col gap-4 overflow-hidden rounded-xl border border-[var(--color-category-border)] bg-[var(--color-category-bg)] p-4 shadow-[var(--shadow-category)]"
-        >
           <MediaLogs
             mediaType={selectedCategory}
             embedded
             publicUserId={userId}
+            logView={logView}
             initialFilters={initialFilters}
             initialFiltersSyncKey={searchParamsKey}
             onFiltersChange={(f) => {
@@ -414,7 +401,6 @@ export function PublicProfile() {
           />
         </section>
       )}
-      </div>
-    </>
+    </div>
   );
 }

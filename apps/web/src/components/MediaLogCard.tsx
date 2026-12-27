@@ -1,7 +1,6 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Check, Loader2, MoreHorizontal, Pencil, Plus, Tag, Trash2 } from "lucide-react";
-import { MotionLink } from "@/components/MotionLink";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -22,19 +21,15 @@ import { DaysSinceBadge } from "@/components/DaysSinceBadge";
 import { GamePlatformIcon } from "@/components/GamePlatformIcon";
 import { GenreBadges } from "@/components/GenreBadges";
 import { ItemImage } from "@/components/ItemImage";
-import { OverflowMarquee } from "@/components/OverflowMarquee";
 import { StarRating } from "@/components/StarRating";
-import type { LogViewMode } from "@/lib/logViewPreference";
+import type { LogCardView } from "@/lib/logViewPreference";
 import { formatTimeToFinish } from "@/lib/formatDuration";
 import { formatLogScopeLabel, getLogCardDisplay } from "@/lib/logDisplay";
-import { logStatusBadgeClass, logStatusRailClass, getSeriesAirState } from "@/lib/logStatusColors";
+import { getSeriesAirState } from "@/lib/logStatusColors";
 import { gradeToStars } from "@/lib/gradeStars";
 import {
   LOG_CARD_ACTION_COLUMN,
   LOG_CARD_ACTION_COLUMN_GRID,
-  LOG_CARD_COMPACT_FIXED_HEIGHT,
-  LOG_CARD_COMPACT_IMAGE_HEIGHT,
-  LOG_CARD_COMPACT_MIN_HEIGHT,
   LOG_CARD_EDIT_BUTTON,
   LOG_CARD_EDIT_BUTTON_GRID,
   LOG_CARD_GRID_FIXED_HEIGHT,
@@ -43,23 +38,11 @@ import {
 } from "@/lib/logCardLayout";
 import { itemDetailPath } from "@/lib/itemRoutes";
 import { getStatusLabel } from "@/lib/statusLabel";
-import { formatBoardGameWeight } from "@/lib/boardGameWeight";
-import { tapScale, tapTransition } from "@/lib/animations";
 import type { MediaType, Log } from "@geeklogs/shared";
 import { COMPLETED_STATUSES, LOG_STATUS_OPTIONS } from "@geeklogs/shared";
 import { cn } from "@/lib/utils";
 import { hasLivePlayDraft } from "@/lib/boardGamePlay";
 import type { Locale, TFunction } from "@/contexts/LocaleContext";
-
-const cardShadow: CSSProperties = { boxShadow: "var(--shadow-card)" };
-
-const SCORE_SOURCE_LABELS: Partial<Record<MediaType, string>> = {
-  movies: "IMDB",
-  tv: "IMDB",
-  anime: "MAL",
-  manga: "MAL",
-  games: "RAWG",
-};
 
 const EPISODE_TYPES: MediaType[] = ["tv", "anime"];
 const CHAPTER_TYPES: MediaType[] = ["manga", "comics"];
@@ -72,59 +55,11 @@ function getProgress(log: Log): { field: "episode" | "chapter" | "volume"; value
   return { field: "volume", value: log.volume ?? 0, labelKey: "itemReviewForm.volume" };
 }
 
-function listBorderClass(log: Log, compact: boolean): string {
-  if (compact) return "border border-[var(--color-mid)]/25";
-  return logStatusRailClass(log.status);
-}
-
-/** Dashboard cards open the edit form; public profile cards still link to item detail. */
-function LogCardTapArea({
-  log,
-  readOnly,
-  onEdit,
-  className,
-  children,
-}: {
-  log: Log;
-  readOnly: boolean;
-  onEdit: (log: Log, tab: "review" | "matches" | "market") => void;
-  className?: string;
-  children: ReactNode;
-}) {
-  if (readOnly) {
-    return <div className={className}>{children}</div>;
-  }
-  const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      onEdit(log, "review");
-    }
-  };
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={() => onEdit(log, "review")}
-      onKeyDown={handleKeyDown}
-      className={cn(
-        className,
-        "min-w-0 cursor-pointer text-left [touch-action:manipulation] active:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-mid)]"
-      )}
-    >
-      {children}
-    </div>
-  );
-}
-
-function statusBadgeClass(log: Log): string {
-  return logStatusBadgeClass(log.status);
-}
-
 export type MediaLogCardProps = {
   log: Log;
   embedded: boolean;
   readOnly: boolean;
-  view: LogViewMode;
+  view: LogCardView;
   mediaType: MediaType;
   showCollectionOwnershipFilters: boolean;
   hasProgressButton: boolean;
@@ -144,72 +79,6 @@ export type MediaLogCardProps = {
   locale: Locale;
 };
 
-function LogImageOverlays({
-  log,
-  t,
-  compact,
-  grid,
-}: {
-  log: Log;
-  t: TFunction;
-  compact: boolean;
-  grid: boolean;
-}) {
-  const sourceLabel = SCORE_SOURCE_LABELS[log.mediaType];
-  const showScore = sourceLabel != null && typeof log.apiScore === "number" && log.apiScore > 0;
-  const weightLabel =
-    log.mediaType === "boardgames" && log.averageWeight != null && log.averageWeight > 0
-      ? formatBoardGameWeight(log.averageWeight)
-      : null;
-  const showWeight = weightLabel != null;
-  const badge = statusBadgeClass(log);
-  const pos = compact
-    ? "top-1 right-1 text-[8px] sm:text-[9px]"
-    : grid
-      ? "top-1 right-1 text-[8px] sm:text-[9px]"
-      : "top-1 right-1 sm:top-1.5 sm:right-1.5 text-[9px] sm:text-[10px]";
-
-  return (
-    <>
-      {showScore && (
-        <span
-          className={cn(
-            "absolute z-10 rounded bg-black/85 px-1 py-0.5 font-semibold text-yellow-300 whitespace-nowrap",
-            pos
-          )}
-          title={`${sourceLabel} ${log.apiScore!.toFixed(1)} / 10`}
-        >
-          {sourceLabel} {log.apiScore!.toFixed(1)}
-        </span>
-      )}
-      {!showScore && showWeight && (
-        <span
-          className={cn(
-            "absolute z-10 rounded bg-black/85 px-1 py-0.5 font-semibold text-yellow-300 whitespace-nowrap",
-            pos
-          )}
-          title={weightLabel!}
-        >
-          {weightLabel}
-        </span>
-      )}
-      {log.status && (
-        <span
-          className={cn(
-            "absolute bottom-1 right-1 z-10 rounded px-1 py-0.5 font-medium sm:bottom-1.5 sm:right-1.5",
-            compact ? "text-[8px] sm:text-[9px]" : grid ? "max-w-[calc(100%-0.25rem)] truncate text-[8px] md:bottom-0.5 md:right-0.5 md:px-1 md:py-px md:text-[7px]" : "text-[9px] sm:text-[10px] whitespace-nowrap",
-            !grid && "whitespace-nowrap",
-            badge
-          )}
-          title={getStatusLabel(t, log.status, log.mediaType)}
-        >
-          {getStatusLabel(t, log.status, log.mediaType)}
-        </span>
-      )}
-    </>
-  );
-}
-
 function LogMetaRow({
   log,
   display,
@@ -218,7 +87,6 @@ function LogMetaRow({
   showCollectionOwnershipFilters,
   t,
   locale,
-  compact,
   grid,
   hideStars = false,
 }: {
@@ -229,29 +97,20 @@ function LogMetaRow({
   showCollectionOwnershipFilters: boolean;
   t: TFunction;
   locale: Locale;
-  compact: boolean;
   grid: boolean;
   hideStars?: boolean;
 }) {
-  const badgeSize = compact
-    ? "rounded-full border border-[var(--color-mid)]/30 bg-[var(--color-mid)]/20 px-1.5 py-px text-[8px] font-medium text-[var(--color-lightest)] whitespace-nowrap sm:text-[9px]"
-    : grid
-      ? "max-w-full whitespace-normal break-words rounded-full border border-[var(--color-mid)]/30 bg-[var(--color-mid)]/20 px-1.5 py-px text-[11px] font-medium leading-snug text-[var(--color-lightest)]"
-      : "rounded-full border border-[var(--color-mid)]/30 bg-[var(--color-mid)]/20 px-2 py-0.5 text-[10px] font-medium text-[var(--color-lightest)] whitespace-nowrap";
-  const textSize = compact ? "text-[8px] sm:text-[9px]" : grid ? "max-w-full break-words text-[11px] leading-snug" : "text-[10px] sm:text-xs";
-  const tvBadgeSize =
-    compact || grid
-      ? "max-w-[4.25rem] truncate rounded-full px-1.5 py-px text-[8px] font-medium whitespace-nowrap sm:text-[9px]"
-      : "rounded-full px-1.5 py-px text-[8px] font-medium whitespace-nowrap sm:text-[9px]";
-  const useCompactBadges = compact || grid;
+  const badgeSize = grid
+    ? "max-w-full whitespace-normal break-words rounded-full border border-[var(--color-mid)]/30 bg-[var(--color-mid)]/20 px-1.5 py-px text-[11px] font-medium leading-snug text-[var(--color-lightest)]"
+    : "rounded-full border border-[var(--color-mid)]/30 bg-[var(--color-mid)]/20 px-2 py-0.5 text-[10px] font-medium text-[var(--color-lightest)] whitespace-nowrap";
+  const textSize = grid ? "max-w-full break-words text-[11px] leading-snug" : "text-[10px] sm:text-xs";
+  const tvBadgeSize = grid
+    ? "max-w-[4.25rem] truncate rounded-full px-1.5 py-px text-[8px] font-medium whitespace-nowrap sm:text-[9px]"
+    : "rounded-full px-1.5 py-px text-[8px] font-medium whitespace-nowrap sm:text-[9px]";
+  const useCompactBadges = grid;
 
   return (
-    <div
-      className={cn(
-        "flex min-w-0 flex-wrap items-center",
-        compact ? "gap-1" : "gap-1.5"
-      )}
-    >
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       {!hideStars && display.grade != null ? (
         <StarRating
           value={gradeToStars(display.grade)}
@@ -347,14 +206,12 @@ function LogProgressLine({
   log,
   hasProgressButton,
   t,
-  compact,
   grid,
   className,
 }: {
   log: Log;
   hasProgressButton: boolean;
   t: TFunction;
-  compact: boolean;
   grid: boolean;
   className?: string;
 }) {
@@ -371,14 +228,14 @@ function LogProgressLine({
         ? t("mediaLogs.tvSeasonEpisode", { season: String(seasonValue), episode: String(episodeValue) })
         : t("mediaLogs.tvEpisodeOnly", { episode: String(episodeValue) });
     return (
-      <span className={cn("min-w-0 break-words text-[var(--color-light)]", compact || grid ? "text-[11px]" : "text-xs", className)}>
+      <span className={cn("min-w-0 break-words text-[var(--color-light)]", grid ? "text-[11px]" : "text-xs", className)}>
         {label}
       </span>
     );
   }
   const p = getProgress(log);
   return (
-    <span className={cn("text-[var(--color-light)]", compact || grid ? "text-[9px] sm:text-[10px]" : "text-xs", className)}>
+    <span className={cn("text-[var(--color-light)]", grid ? "text-[9px] sm:text-[10px]" : "text-xs", className)}>
       {t(p.labelKey)}: {p.value}
     </span>
   );
@@ -387,14 +244,12 @@ function LogProgressLine({
 function LogReviewBlock({
   log,
   display,
-  compact,
   grid,
   onViewReview,
   t,
 }: {
   log: Log;
   display: ReturnType<typeof getLogCardDisplay>;
-  compact: boolean;
   grid: boolean;
   onViewReview: (logId: string) => void;
   t: TFunction;
@@ -407,7 +262,7 @@ function LogReviewBlock({
     const el = reviewRef.current;
     if (!el) return;
     setClamped(el.scrollHeight > el.clientHeight + 1);
-  }, [review, compact, grid]);
+  }, [review, grid]);
 
   if (!review) return null;
 
@@ -417,7 +272,7 @@ function LogReviewBlock({
         ref={reviewRef}
         className={cn(
           "w-full min-w-0 break-words text-[var(--color-light)]",
-          compact ? "line-clamp-2 text-[10px]" : "line-clamp-1 text-[13px]"
+          "line-clamp-1 text-[13px]"
         )}
       >
         {review}
@@ -477,7 +332,7 @@ function LogActions({
 }: {
   log: Log;
   readOnly: boolean;
-  view: LogViewMode;
+  view: LogCardView;
   mediaType: MediaType;
   deletingId: string | null;
   incrementingId: string | null;
@@ -576,19 +431,15 @@ function LogActions({
   const isGrid = view === "grid";
   const containerClass = inline
     ? "flex min-w-0 max-w-full flex-wrap items-center gap-1.5"
-    : view === "compact"
-      ? "flex shrink-0 items-center justify-end gap-1 border-t border-[var(--color-surface-border)]/80 p-1.5"
-      : isGrid
-        ? LOG_CARD_ACTION_COLUMN_GRID
-        : LOG_CARD_ACTION_COLUMN;
+    : isGrid
+      ? LOG_CARD_ACTION_COLUMN_GRID
+      : LOG_CARD_ACTION_COLUMN;
   const triggerClass = inline
     ? "h-9 w-9 rounded-[10px] text-[var(--color-light)]"
-    : view === "compact"
-      ? "h-11 w-11 min-h-[44px] min-w-[44px] rounded-xl text-[var(--color-light)] hover:bg-[var(--color-mid)]/40 hover:text-[var(--color-lightest)]"
-      : cn(
-          isGrid ? LOG_CARD_EDIT_BUTTON_GRID : LOG_CARD_EDIT_BUTTON,
-          "text-[var(--color-light)] hover:bg-[var(--color-mid)]/40 hover:text-[var(--color-lightest)] transition-colors"
-        );
+    : cn(
+        isGrid ? LOG_CARD_EDIT_BUTTON_GRID : LOG_CARD_EDIT_BUTTON,
+        "text-[var(--color-light)] hover:bg-[var(--color-mid)]/40 hover:text-[var(--color-lightest)] transition-colors"
+      );
 
   return (
     <>
@@ -760,9 +611,7 @@ export function MediaLogCard({
 }: MediaLogCardProps) {
   const display = getLogCardDisplay(log);
   const scopeLabel = formatLogScopeLabel(t, display);
-  const isCompact = view === "compact";
   const isGrid = view === "grid";
-  const borderClass = listBorderClass(log, isCompact);
   const detailPath = itemDetailPath(log.mediaType, log.externalId);
   const statusLabel = log.status ? getStatusLabel(t, log.status) : null;
 
@@ -788,117 +637,6 @@ export function MediaLogCard({
           {statusLabel ? <p className="truncate text-xs text-[var(--color-light)]">{statusLabel}</p> : null}
         </div>
         {display.grade != null ? <StarRating value={gradeToStars(display.grade)} readOnly size="sm" /> : null}
-      </Card>
-    );
-  }
-
-  if (isCompact) {
-    return (
-      <Card
-        className={cn(
-          "relative flex flex-col overflow-hidden rounded-[14px] bg-[var(--color-dark)] p-0",
-          LOG_CARD_COMPACT_MIN_HEIGHT,
-          !expansionExpanded && LOG_CARD_COMPACT_FIXED_HEIGHT,
-          borderClass
-        )}
-        style={cardShadow}
-      >
-        {!readOnly && deletingId === log.id && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[var(--color-darkest)]/70">
-            <Loader2 className="h-6 w-6 animate-spin text-[var(--color-light)]" />
-          </div>
-        )}
-        <LogCardTapArea
-          log={log}
-          readOnly={readOnly}
-          onEdit={onEdit}
-          className="flex min-h-0 flex-1 flex-col overflow-hidden"
-        >
-          {readOnly ? (
-            <MotionLink
-              to={itemDetailPath(log.mediaType, log.externalId)}
-              whileTap={tapScale}
-              transition={tapTransition}
-              className={cn("relative block w-full shrink-0 overflow-hidden", LOG_CARD_COMPACT_IMAGE_HEIGHT)}
-            >
-              <ItemImage
-                src={log.image}
-                className="h-full w-full"
-                mediaType={log.mediaType}
-                boardGameSource={log.boardGameSource}
-              />
-              <LogImageOverlays log={log} t={t} compact grid={false} />
-            </MotionLink>
-          ) : (
-            <div className={cn("relative block w-full shrink-0 overflow-hidden", LOG_CARD_COMPACT_IMAGE_HEIGHT)}>
-              <ItemImage
-                src={log.image}
-                className="h-full w-full"
-                mediaType={log.mediaType}
-                boardGameSource={log.boardGameSource}
-              />
-              <LogImageOverlays log={log} t={t} compact grid={false} />
-            </div>
-          )}
-          <div className="flex min-h-0 flex-1 flex-col gap-1 p-2">
-            {readOnly ? (
-              <MotionLink
-                to={itemDetailPath(log.mediaType, log.externalId)}
-                whileTap={tapScale}
-                transition={tapTransition}
-                className="block min-w-0 font-semibold text-[var(--color-lightest)] no-underline hover:underline"
-              >
-                <OverflowMarquee className="text-xs leading-snug">{log.title}</OverflowMarquee>
-              </MotionLink>
-            ) : (
-              <div className="block min-w-0 font-semibold text-[var(--color-lightest)]">
-                <OverflowMarquee className="text-xs leading-snug">{log.title}</OverflowMarquee>
-              </div>
-            )}
-            <LogMetaRow
-              log={log}
-              display={display}
-              scopeLabel={scopeLabel}
-              mediaType={mediaType}
-              showCollectionOwnershipFilters={showCollectionOwnershipFilters}
-              t={t}
-              locale={locale}
-              compact
-              grid={false}
-            />
-            <LogProgressLine log={log} hasProgressButton={hasProgressButton} t={t} compact grid={false} />
-            <div className="flex min-h-0 flex-1 flex-col gap-0.5">
-              <LogReviewBlock
-                log={log}
-                display={display}
-                compact
-                grid={false}
-                onViewReview={onViewReview}
-                t={t}
-              />
-            </div>
-          </div>
-        </LogCardTapArea>
-        {expansionToggle != null || expansionContent != null ? (
-          <div className="border-t border-[var(--color-surface-border)]/80 px-2 py-1.5">
-            {expansionToggle}
-            {expansionContent != null ? <div className="mt-2">{expansionContent}</div> : null}
-          </div>
-        ) : null}
-        <LogActions
-          log={log}
-          readOnly={readOnly}
-          view="compact"
-          mediaType={mediaType}
-          deletingId={deletingId}
-          incrementingId={incrementingId}
-          statusChangingId={statusChangingId}
-          onIncrement={onIncrement}
-          onStatusChange={onStatusChange}
-          onEdit={onEdit}
-          onDelete={onDelete}
-          t={t}
-        />
       </Card>
     );
   }
@@ -991,7 +729,6 @@ export function MediaLogCard({
                   <LogReviewBlock
                     log={log}
                     display={display}
-                    compact={false}
                     grid={false}
                     onViewReview={onViewReview}
                     t={t}
@@ -1021,11 +758,10 @@ export function MediaLogCard({
                 showCollectionOwnershipFilters={showCollectionOwnershipFilters}
                 t={t}
                 locale={locale}
-                compact={false}
                 grid={false}
                 hideStars
               />
-              <LogProgressLine log={log} hasProgressButton={hasProgressButton} t={t} compact={false} grid={false} />
+              <LogProgressLine log={log} hasProgressButton={hasProgressButton} t={t} grid={false} />
             </>
           )}
         </div>

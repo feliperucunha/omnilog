@@ -68,3 +68,10 @@ export function persistLogViewPreference(page: LogViewPage, view: LogViewMode): 
 export function resolveLogViewForContext(enabled: boolean, view: LogViewMode): LogViewMode {
   return enabled ? view : "list";
 }
+
+/** Library log cards only come in list and grid; "compact" is a Search-only layout. */
+export function toLogCardView(view: LogViewMode): LogCardView {
+  return view === "list" ? "list" : "grid";
+}
+
+export type LogCardView = "list" | "grid";

@@ -22,7 +22,7 @@ import { OverflowMarquee } from "@/components/OverflowMarquee";
 import { useLocale } from "@/contexts/LocaleContext";
 import { apiFetchPublic } from "@/lib/api";
 import { showErrorToast } from "@/lib/errorToast";
-import { LOG_LIST_CARD_GRID_DENSE } from "@/lib/logCardLayout";
+import { MARKET_LISTING_GRID } from "@/lib/logCardLayout";
 import { listStaggerItemClassName, listStaggerItemVariants, listStaggerParentProps } from "@/lib/motionPolicy";
 import { paperShadow } from "@/lib/paperShadow";
 import { shareOrCopyPageUrl } from "@/lib/shareOrCopyPageUrl";
@@ -266,7 +266,7 @@ export function UserStorePage() {
       ) : (
         <motion.div
           {...listStaggerParentProps}
-          className={cn(LOG_LIST_CARD_GRID_DENSE, "pb-4")}
+          className={cn(MARKET_LISTING_GRID, "pb-4")}
         >
           {listings.map((listing) => (
             <motion.div

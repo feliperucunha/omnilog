@@ -3,6 +3,7 @@ import {
   defaultPublicProfileLogView,
   normalizeLogView,
   parseStoredLogView,
+  toLogCardView,
 } from "./logViewPreference";
 
 describe("logViewPreference", () => {
@@ -22,5 +23,11 @@ describe("logViewPreference", () => {
   it("defaults public profile to grid on mobile and list on desktop", () => {
     expect(defaultPublicProfileLogView(true)).toBe("grid");
     expect(defaultPublicProfileLogView(false)).toBe("list");
+  });
+
+  it("maps the retired compact layout to grid for log cards", () => {
+    expect(toLogCardView("compact")).toBe("grid");
+    expect(toLogCardView("grid")).toBe("grid");
+    expect(toLogCardView("list")).toBe("list");
   });
 });
