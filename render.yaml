@@ -1,15 +1,15 @@
-# Render Blueprint – API service (monorepo), built from the root Dockerfile.
+# Render Blueprint – API service (monorepo). Build from the repo root so the pnpm workspace + turbo work.
 # DATABASE_URL must include ?pgbouncer=true when using Supabase Transaction pooler (port 6543).
-# Secrets marked sync: false are prompted for when the Blueprint is first created; add the
-# remaining API keys (TMDB, IGDB, Stripe, SMTP, ...) in the dashboard under Environment.
+# The API runs the subscription expiry sweep on startup, so set the Stripe and Google Play
+# variables before the first deploy or paying users can be downgraded.
 services:
   - type: web
-    name: geeklogs-api
-    runtime: docker
+    name: omnilog
+    runtime: node
     plan: free
-    region: virginia
-    dockerfilePath: ./Dockerfile
-    dockerContext: .
+    region: oregon
+    buildCommand: pnpm install --frozen-lockfile && pnpm run heroku-build
+    startCommand: node apps/api/dist/index.js
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
