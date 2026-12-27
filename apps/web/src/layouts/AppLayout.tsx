@@ -51,7 +51,7 @@ function AppLayoutContent() {
           thresholdPx={ptr.thresholdPx}
           isRefreshing={ptr.isRefreshing}
         />
-        <div className="flex min-h-full min-w-0 flex-col px-3.5 py-4 md:px-7 md:pb-12 md:pt-[18px]">
+        <div className="flex min-h-full min-w-0 shrink-0 flex-col px-3.5 py-4 md:px-7 md:pb-12 md:pt-[18px]">
           {showHeading ? (
             <div className="mb-4 flex items-center justify-between gap-3">
               <h1 className="page-title min-w-0 text-[var(--color-lightest)]">{heading}</h1>
