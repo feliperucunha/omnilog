@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { Check, Loader2, MoreHorizontal, Pencil, Plus, Tag, Trash2 } from "lucide-react";
+import { Check, Loader2, MoreHorizontal, Pencil, Plus, Repeat, Tag, Trash2 } from "lucide-react";
 import { MotionLink } from "@/components/MotionLink";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -272,6 +272,16 @@ function LogMetaRow({
       {(log.mediaType === "tv" || log.mediaType === "movies" || log.mediaType === "anime") && log.networks?.[0] && (
         <span className={cn(badgeSize, "border-0 bg-[var(--color-mid)]/30")}>{log.networks[0]}</span>
       )}
+      {log.rewatchCount != null && log.rewatchCount > 0 ? (
+        <span
+          className={cn(badgeSize, "inline-flex shrink-0 items-center gap-0.5")}
+          title={t("mediaLogs.rewatchedTimes", { count: String(log.rewatchCount) })}
+          aria-label={t("mediaLogs.rewatchedTimes", { count: String(log.rewatchCount) })}
+        >
+          <Repeat className="size-2.5" aria-hidden />
+          {log.rewatchCount}×
+        </span>
+      ) : null}
       {log.mediaType === "tv" && (() => {
         const air = getSeriesAirState(log.tvStatus);
         if (air === "ongoing") {

@@ -18,6 +18,7 @@ import { NumberCombobox } from "@/components/ui/number-combobox";
 import type { MediaType, Log, ScopedReview } from "@geeklogs/shared";
 import { BoardGameMatchesSection } from "@/components/BoardGameMatchesSection";
 import { MatchesPlayedField } from "@/components/MatchesPlayedField";
+import { RewatchCountField } from "@/components/RewatchCountField";
 import {
   canSavePartialReview,
   partialReviewSaveKind,
@@ -33,7 +34,7 @@ import { ReadingProgressFields } from "@/components/ReadingProgressFields";
 import { LogDateFields } from "@/components/LogDateFields";
 import { dateInputToIso, isoToDateInput, applyStatusAutoDates, applyBookStatusPagesChange } from "@/lib/readingDates";
 import { cn } from "@/lib/utils";
-import { COMPLETED_STATUSES, LOG_STATUS_OPTIONS } from "@geeklogs/shared";
+import { COMPLETED_STATUSES, LOG_STATUS_OPTIONS, REWATCH_MEDIA_TYPES } from "@geeklogs/shared";
 import { getStatusLabel } from "@/lib/statusLabel";
 import { apiFetch, invalidateLogsAndItemsCache, LOG_LIMIT_REACHED_CODE } from "@/lib/api";
 import { decodeLogForDisplay } from "@/lib/decodeDisplayFields";
@@ -149,6 +150,7 @@ export function LogForm(props: LogFormProps) {
       ? (log!.matchesPlayed ?? (log!.status === "played" ? 1 : mediaType === "boardgames" ? 0 : ""))
       : (mediaType === "boardgames" ? 1 : "")
   );
+  const [rewatchCount, setRewatchCount] = useState<number | "">(isEdit ? (log!.rewatchCount ?? "") : "");
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -173,6 +175,7 @@ export function LogForm(props: LogFormProps) {
   const showMarketTab = mediaTypeHasMarketTab(mediaType);
   const showCollectionOwnership = mediaTypeHasCollectionOwnership(mediaType);
   const showHoursToBeat = mediaType === "games";
+  const showRewatchCount = (REWATCH_MEDIA_TYPES as readonly MediaType[]).includes(mediaType);
   const showPurchaseAmount = mediaTypeHasPurchaseAmount(mediaType);
   /** Purchase price when owned or sold (kept with sale proceeds for balance). Hidden for wishlist / none. */
   const showPurchaseAmountField =
@@ -253,6 +256,7 @@ export function LogForm(props: LogFormProps) {
         ? (log.status === "played" ? 1 : log.status === "plan to play" ? 0 : "")
         : "";
       setMatchesPlayed(log.matchesPlayed ?? defaultMatches);
+      setRewatchCount(log.rewatchCount ?? "");
       setPurchaseCurrency(
         normalizeCurrencyCode(log.purchaseCurrency) ??
           normalizeCurrencyCode(me?.defaultPurchaseCurrency) ??
@@ -356,6 +360,7 @@ export function LogForm(props: LogFormProps) {
             wantToBuy === (log.wantToBuy ?? false) &&
             sold === (log.sold ?? false))) &&
         (!showBoardGameFields || toNum(matchesPlayed) === (log.matchesPlayed ?? null)) &&
+        (!showRewatchCount || toNum(rewatchCount) === (log.rewatchCount ?? null)) &&
         (!showPurchaseAmount ||
           (() => {
             const includePurchase = spendFieldsIncludePurchase(showCollectionOwnership, own, sold);
@@ -399,6 +404,7 @@ export function LogForm(props: LogFormProps) {
       (showCollectionOwnership && (own || wantToBuy || sold)) ||
       (showBoardGameFields &&
         toNum(matchesPlayed) !== (typeof defaultMatches === "number" ? defaultMatches : null)) ||
+      (showRewatchCount && rewatchCount !== "") ||
       (showPurchaseAmountField && purchaseAmountMinor != null) ||
       (showSaleAmountField && saleAmountMinor != null)
     );
@@ -420,6 +426,7 @@ export function LogForm(props: LogFormProps) {
     wantToBuy,
     sold,
     matchesPlayed,
+    rewatchCount,
     props,
     showSeasonEpisode,
     showReadingProgress,
@@ -429,6 +436,7 @@ export function LogForm(props: LogFormProps) {
     showHoursToBeat,
     showCollectionOwnership,
     showBoardGameFields,
+    showRewatchCount,
     showPurchaseAmount,
     showPurchaseAmountField,
     showSaleAmountField,
@@ -491,6 +499,7 @@ export function LogForm(props: LogFormProps) {
         if (showBoardGameFields) {
           payload.matchesPlayed = toNum(matchesPlayed);
         }
+        if (showRewatchCount) payload.rewatchCount = toNum(rewatchCount);
         if (showPurchaseAmount) {
           const includePurchase = spendFieldsIncludePurchase(showCollectionOwnership, own, sold);
           if (!includePurchase || purchaseAmountMinor == null) {
@@ -537,6 +546,7 @@ export function LogForm(props: LogFormProps) {
               sold === (props.log.sold ?? false))) &&
           (!showBoardGameFields ||
             toNum(matchesPlayed) === (props.log.matchesPlayed ?? null)) &&
+          (!showRewatchCount || toNum(rewatchCount) === (props.log.rewatchCount ?? null)) &&
           (!showPurchaseAmount ||
             (() => {
               const includePurchase = spendFieldsIncludePurchase(showCollectionOwnership, own, sold);
@@ -642,6 +652,7 @@ export function LogForm(props: LogFormProps) {
             ...(showHoursToBeat && { hoursToBeat: toNum(hoursToBeat) }),
             ...(showCollectionOwnership && { own, wantToBuy, sold }),
             ...(showBoardGameFields && { matchesPlayed: toNum(matchesPlayed) }),
+            ...(showRewatchCount && { rewatchCount: toNum(rewatchCount) }),
             ...(showPurchaseAmount &&
               (() => {
                 const includePurchase = spendFieldsIncludePurchase(showCollectionOwnership, own, sold);
@@ -719,6 +730,7 @@ export function LogForm(props: LogFormProps) {
     wantToBuy,
     sold,
     matchesPlayed,
+    rewatchCount,
     image,
     props,
     showSeasonEpisode,
@@ -733,6 +745,7 @@ export function LogForm(props: LogFormProps) {
     showHoursToBeat,
     showCollectionOwnership,
     showBoardGameFields,
+    showRewatchCount,
     showPurchaseAmount,
     purchaseAmountMinor,
     purchaseCurrency,
@@ -1086,6 +1099,20 @@ export function LogForm(props: LogFormProps) {
                     className="w-full max-w-[8rem]"
                     aria-label={t("itemReviewForm.hoursToBeat")}
                   />
+                </div>
+              )}
+              {showRewatchCount && (
+                <div className="space-y-2">
+                  <Label htmlFor="log-rewatch-count" className="text-sm text-[var(--color-lightest)]">
+                    {t("itemReviewForm.rewatchCount")}
+                  </Label>
+                  <RewatchCountField
+                    id="log-rewatch-count"
+                    value={rewatchCount}
+                    onChange={setRewatchCount}
+                    disabled={loading || deleting}
+                  />
+                  <p className="text-xs text-[var(--color-light)]">{t("itemReviewForm.rewatchCountHint")}</p>
                 </div>
               )}
               {showCollectionOwnership && (
