@@ -32,7 +32,12 @@ import {
 } from "@/lib/completionArtwork";
 import { showErrorToast } from "@/lib/errorToast";
 import { gradeToStars } from "@/lib/gradeStars";
-import { renderLogCompleteShareImage, type SharePlayerRow, type StatusTone } from "@/lib/logCompleteShareImage";
+import {
+  renderLogCompleteShareImage,
+  type ShareMetaChip,
+  type SharePlayerRow,
+  type StatusTone,
+} from "@/lib/logCompleteShareImage";
 import { getMediaBadgeIcon } from "@/lib/mediaBadgeIcons";
 import { canShareImageFiles, shareImageFile } from "@/lib/shareImageFile";
 import { getStatusLabel } from "@/lib/statusLabel";
@@ -262,28 +267,31 @@ export function LogCompleteDialog({ state, match = null, onClose }: LogCompleteD
   }, [match, locale, t]);
 
   const meta = useMemo(() => {
-    const items: string[] = [];
+    const items: ShareMetaChip[] = [];
     if (matchInfo) {
-      items.push(matchInfo.date);
-      if (matchInfo.duration) items.push(matchInfo.duration);
-      if (matchesPlayed != null && matchesPlayed > 0) items.push(`${t("itemReviewForm.matchesPlayed")}: ${matchesPlayed}`);
+      items.push({ label: matchInfo.date, icon: "calendar" });
+      if (matchInfo.duration) items.push({ label: matchInfo.duration, icon: "clock" });
+      if (matchesPlayed != null && matchesPlayed > 0) {
+        items.push({ label: `${t("itemReviewForm.matchesPlayed")}: ${matchesPlayed}` });
+      }
       return items;
     }
     const tracksOwnership = mediaType != null && (SPEND_TRACKED_MEDIA_TYPES as readonly string[]).includes(mediaType);
     if (tracksOwnership && (own != null || wantToBuy != null || sold != null)) {
       const mode = boardGameOwnershipFromBooleans(own, wantToBuy, sold);
-      items.push(
-        mode === "wantToBuy"
-          ? t("itemReviewForm.wantToBuy")
-          : mode === "own"
-            ? t("itemReviewForm.own")
-            : mode === "sold"
-              ? t("itemReviewForm.sold")
-              : t("itemReviewForm.doNotOwn")
-      );
+      items.push({
+        label:
+          mode === "wantToBuy"
+            ? t("itemReviewForm.wantToBuy")
+            : mode === "own"
+              ? t("itemReviewForm.own")
+              : mode === "sold"
+                ? t("itemReviewForm.sold")
+                : t("itemReviewForm.doNotOwn"),
+      });
     }
     if (mediaType === "boardgames" && matchesPlayed != null && matchesPlayed > 0) {
-      items.push(`${t("itemReviewForm.matchesPlayed")}: ${matchesPlayed}`);
+      items.push({ label: `${t("itemReviewForm.matchesPlayed")}: ${matchesPlayed}` });
     }
     return items;
   }, [matchInfo, mediaType, own, wantToBuy, sold, matchesPlayed, t]);
@@ -537,15 +545,15 @@ export function LogCompleteDialog({ state, match = null, onClose }: LogCompleteD
         )}
         {meta.length > 0 && (
           <div className="mt-3 flex flex-wrap gap-2">
-            {meta.map((m, i) => {
-              const Icon = matchInfo && i === 0 ? Calendar : matchInfo && m === matchInfo.duration ? Clock : null;
+            {meta.map((m) => {
+              const Icon = m.icon === "calendar" ? Calendar : m.icon === "clock" ? Clock : null;
               return (
                 <span
-                  key={m}
+                  key={m.label}
                   className="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-mid)]/20 px-2.5 py-1 text-xs font-medium text-[var(--color-light)]"
                 >
                   {Icon && <Icon className="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden />}
-                  {m}
+                  {m.label}
                 </span>
               );
             })}

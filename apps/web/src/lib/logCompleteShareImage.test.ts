@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  CHIP_GAP,
   fitPlayerRows,
+  layoutChipRows,
   playerRowsHeight,
   resolveShareBandHeight,
   shareArtworkBandHeight,
@@ -79,5 +81,23 @@ describe("resolveShareBandHeight", () => {
 
   it("never shrinks below the min, even with lots of text", () => {
     expect(resolveShareBandHeight(bounds, 1230, 1000)).toBe(500);
+  });
+});
+
+describe("layoutChipRows", () => {
+  it("keeps chips on one row while they fit", () => {
+    const rows = layoutChipRows([100, 200], 400, 2);
+    expect(rows).toEqual([[{ index: 0, x: 0, width: 100 }, { index: 1, x: 100 + CHIP_GAP, width: 200 }]]);
+  });
+
+  it("wraps to a new row like flex-wrap", () => {
+    const rows = layoutChipRows([250, 250, 100], 400, 2);
+    expect(rows.map((r) => r.map((c) => c.index))).toEqual([[0], [1, 2]]);
+  });
+
+  it("clamps chips wider than the line and drops chips past the row limit", () => {
+    const rows = layoutChipRows([900, 300, 300], 400, 2);
+    expect(rows[0]).toEqual([{ index: 0, x: 0, width: 400 }]);
+    expect(rows.map((r) => r.map((c) => c.index))).toEqual([[0], [1]]);
   });
 });
