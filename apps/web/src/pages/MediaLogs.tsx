@@ -76,6 +76,8 @@ import { mediaTypeHasCollectionOwnership, mediaTypeHasMarketTab } from "@/lib/me
 import { buildLogsExportFilename, userSlugFromMe } from "@/lib/exportFilename";
 import { decodeLogForDisplay } from "@/lib/decodeDisplayFields";
 import { groupBoardGameLogs, isExpansionParentPlaceholder } from "@/lib/groupBoardGameLogs";
+import { groupAnimeSeasons, type AnimeLogGroup } from "@/lib/animeSeasonGroups";
+import { AnimeSeriesCard } from "@/components/AnimeSeriesCard";
 import { UnifiedSearchBar } from "@/components/UnifiedSearchBar";
 
 const LOGS_PAGE_SIZE = 24;
@@ -452,6 +454,8 @@ export function MediaLogs({
   const [loadingExpansionParents, setLoadingExpansionParents] = useState<Set<string>>(() => new Set());
   const expansionParentFetchRef = useRef<Set<string>>(new Set());
   const expansionCategoryTokenRef = useRef(0);
+  const [animeSequelEdges, setAnimeSequelEdges] = useState<Array<[string, string]>>([]);
+  const animeRelationsRequestedRef = useRef<Set<string>>(new Set());
   const [milestoneProgressFetched, setMilestoneProgressFetched] = useState<CategoryMilestoneProgress | null>(null);
   /** When embedded (home): start with Load more button; after first click, switch to infinite scroll. When not embedded, use infinite scroll from the start. */
   const [infiniteScrollEnabled, setInfiniteScrollEnabled] = useState(() => !embedded);
@@ -762,6 +766,27 @@ export function MediaLogs({
         });
     }
   }, [logs, mediaType, readOnly, publicUserId, expansionParentLogs]);
+
+  useEffect(() => {
+    if (mediaType !== "anime") return;
+    const ids = [...new Set(logs.map((log) => log.externalId))].filter(
+      (id) => /^\d+$/.test(id) && !animeRelationsRequestedRef.current.has(id)
+    );
+    if (ids.length === 0) return;
+    for (const id of ids) animeRelationsRequestedRef.current.add(id);
+    apiFetch<{ edges: Array<[string, string]> }>(`/items/anime-relations?ids=${ids.join(",")}`)
+      .then((res) => {
+        if (!res.edges?.length) return;
+        setAnimeSequelEdges((prev) => {
+          const seen = new Set(prev.map(([a, b]) => `${a}>${b}`));
+          const added = res.edges.filter(([a, b]) => !seen.has(`${a}>${b}`));
+          return added.length > 0 ? [...prev, ...added] : prev;
+        });
+      })
+      .catch(() => {
+        for (const id of ids) animeRelationsRequestedRef.current.delete(id);
+      });
+  }, [logs, mediaType]);
 
   type StatusCountsPayload = {
     data: {
@@ -1141,6 +1166,11 @@ export function MediaLogs({
   const groupedLogs = useMemo(
     () => (mediaType === "boardgames" ? groupBoardGameLogs(logsWithExpansionParents) : []),
     [logsWithExpansionParents, mediaType]
+  );
+
+  const animeGroups = useMemo<AnimeLogGroup[]>(
+    () => (mediaType === "anime" ? groupAnimeSeasons(logs, animeSequelEdges) : []),
+    [logs, mediaType, animeSequelEdges]
   );
 
   const toggleExpansionGroup = (groupKey: string) => {
@@ -1759,7 +1789,36 @@ export function MediaLogs({
                 activeLogView === "grid" && "items-start"
               )}
             >
-            {(mediaType === "boardgames" ? groupedLogs : logs.map((log) => ({ log, children: [] }))).map(
+            {mediaType === "anime" ? animeGroups.map((group) => {
+              const wrapperClass = cn(
+                "min-h-0 min-w-0 [content-visibility:auto]",
+                activeLogView === "grid" ? "[contain-intrinsic-size:auto_380px]" : "[contain-intrinsic-size:auto_160px]"
+              );
+              if (group.kind === "single") {
+                return (
+                  <div key={group.log.id} className={wrapperClass}>
+                    {renderLogCard(group.log, activeLogView)}
+                  </div>
+                );
+              }
+              const expanded = expandedExpansionGroups.has(group.key);
+              return (
+                <div
+                  key={group.key}
+                  className={cn(wrapperClass, expanded && activeLogView === "grid" && "col-span-full")}
+                >
+                  <AnimeSeriesCard
+                    title={group.title}
+                    seasons={group.seasons}
+                    view={activeLogView}
+                    expanded={expanded}
+                    onToggle={() => toggleExpansionGroup(group.key)}
+                    renderSeason={(season) => renderLogCard(season.log, activeLogView)}
+                    t={t}
+                  />
+                </div>
+              );
+            }) : (mediaType === "boardgames" ? groupedLogs : logs.map((log) => ({ log, children: [] }))).map(
               ({ log, children }) => {
                 const groupKey = expansionGroupKey(log);
                 const expanded = expandedExpansionGroups.has(groupKey);
