@@ -829,7 +829,6 @@
     "searchTitlesPlaceholder": "Buscar {{category}}…",
     "viewLabel": "Vista",
     "viewList": "Lista",
-    "viewCompact": "Compacta",
     "viewGrid": "Cuadrícula",
     "couldntLoadLogs": "No se pudieron cargar los logs",
     "updatingList": "Actualizando lista…",

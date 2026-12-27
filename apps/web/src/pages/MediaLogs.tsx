@@ -43,7 +43,6 @@ import { showErrorToast } from "@/lib/errorToast";
 import { toast } from "sonner";
 import { tapScale, tapTransition } from "@/lib/animations";
 import { visibleEnterProps } from "@/lib/motionPolicy";
-import { LogViewSelector } from "@/components/LogViewSelector";
 import { MediaLogCard } from "@/components/MediaLogCard";
 import { ReviewQuoteModal } from "@/components/ReviewQuoteModal";
 import { useLogViewPreference } from "@/hooks/useLogViewPreference";
@@ -51,13 +50,14 @@ import { useIsMobile } from "@/hooks/useMediaQuery";
 import {
   defaultPublicProfileLogView,
   resolveLogViewForContext,
+  toLogCardView,
+  type LogCardView,
   type LogViewMode,
   type LogViewPage,
 } from "@/lib/logViewPreference";
 import { LIBRARY_FILTERS_OPEN_EVENT } from "@/lib/libraryFiltersRequest";
 import {
   LOG_LIST_CARD_GRID,
-  LOG_LIST_CARD_GRID_DENSE,
   LOG_LIST_CARD_GRID_MULTI,
 } from "@/lib/logCardLayout";
 import { useLocale } from "@/contexts/LocaleContext";
@@ -220,9 +220,6 @@ interface MediaLogsProps {
   onFiltersChange?: (filters: SharedFilters) => void;
   /** When set, the parent owns the list/grid preference. */
   logView?: LogViewMode;
-  onLogViewChange?: (view: LogViewMode) => void;
-  /** Hide the icon view switch when the parent already shows List and Grid. */
-  hideViewSelector?: boolean;
   /** Hide the in-section Filters buttons when the page heading already has one. */
   hideFiltersButton?: boolean;
   /** Open the filters sheet on mount. Used when Filters is pressed before this list is shown. */
@@ -361,8 +358,6 @@ export function MediaLogs({
   initialFiltersSyncKey,
   onFiltersChange,
   logView: controlledLogView,
-  onLogViewChange,
-  hideViewSelector = false,
   hideFiltersButton = false,
   openFiltersOnMount = false,
   onFiltersOpened,
@@ -464,14 +459,13 @@ export function MediaLogs({
   const logViewEnabled = !!embedded;
   const logViewPage: LogViewPage = publicUserId ? "publicProfile" : "dashboard";
   const logViewFallback = publicUserId ? defaultPublicProfileLogView(isMobile) : "list";
-  const viewControlled = onLogViewChange != null;
-  const [storedLogView, setStoredLogView] = useLogViewPreference(
+  const viewControlled = controlledLogView != null;
+  const [storedLogView] = useLogViewPreference(
     logViewPage,
     logViewEnabled && !viewControlled,
     logViewFallback
   );
-  const logView = viewControlled ? (controlledLogView ?? storedLogView) : storedLogView;
-  const setLogView = onLogViewChange ?? setStoredLogView;
+  const logView = controlledLogView ?? storedLogView;
 
   useEffect(() => {
     if (!embedded || readOnly) return;
@@ -1142,7 +1136,7 @@ export function MediaLogs({
   const showCategorySearchClear =
     categorySearchDraft.trim() !== "" || categorySearchQuery !== "";
 
-  const activeLogView = resolveLogViewForContext(logViewEnabled, logView);
+  const activeLogView = toLogCardView(resolveLogViewForContext(logViewEnabled, logView));
   const logsWithExpansionParents = logs;
   const groupedLogs = useMemo(
     () => (mediaType === "boardgames" ? groupBoardGameLogs(logsWithExpansionParents) : []),
@@ -1197,7 +1191,7 @@ export function MediaLogs({
     return null;
   };
 
-  const baseLogCardProps = (log: Log, view: LogViewMode) => ({
+  const baseLogCardProps = (log: Log, view: LogCardView) => ({
     log,
     embedded,
     readOnly,
@@ -1231,7 +1225,7 @@ export function MediaLogs({
 
   const renderLogCard = (
     log: Log,
-    view: LogViewMode = activeLogView,
+    view: LogCardView = activeLogView,
     expansionToggle?: ReactNode,
     expansionContent?: ReactNode,
     expansionExpanded = false
@@ -1249,12 +1243,10 @@ export function MediaLogs({
   const renderExpansionParts = (
     groupKey: string,
     entries: Log[],
-    view: LogViewMode,
     expanded: boolean,
     loading = false
   ): { toggle: ReactNode; content?: ReactNode } => {
     const count = entries.length;
-    const compactToggle = view === "list" || view === "grid";
     const fullLabel =
       loading && count === 0 ? t("common.loading") : t("mediaLogs.expansionsToggle", { count: String(count) });
     const toggle = (
@@ -1265,8 +1257,7 @@ export function MediaLogs({
         aria-label={fullLabel}
         title={fullLabel}
         className={cn(
-          "flex items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-[var(--color-light)] transition-colors hover:bg-[var(--color-mid)]/20 hover:text-[var(--color-lightest)]",
-          compactToggle ? "w-auto shrink-0 justify-center" : "w-full justify-start"
+          "flex w-auto shrink-0 items-center justify-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-[var(--color-light)] transition-colors hover:bg-[var(--color-mid)]/20 hover:text-[var(--color-lightest)]"
         )}
       >
         {loading ? (
@@ -1274,11 +1265,7 @@ export function MediaLogs({
         ) : (
           <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden />
         )}
-        {compactToggle ? (
-          <span className="font-semibold">{count}</span>
-        ) : (
-          <span className="min-w-0 flex-1 truncate text-left">{fullLabel}</span>
-        )}
+        <span className="font-semibold">{count}</span>
         <ChevronDown
           className={cn("h-3.5 w-3.5 shrink-0 transition-transform", expanded && "rotate-180")}
           aria-hidden
@@ -1642,9 +1629,6 @@ export function MediaLogs({
               {activeFilterCount > 0 ? <span className="tabular-nums">{activeFilterCount}</span> : null}
             </Button>
           )}
-          {logViewEnabled && !hideViewSelector && (
-            <LogViewSelector value={logView} onValueChange={setLogView} />
-          )}
         </div>
       )}
 
@@ -1742,7 +1726,7 @@ export function MediaLogs({
 
         {logs.length === 0 && (loading || listRefreshing) ? (
           <MediaLogsListSkeleton
-            count={embedded ? (activeLogView === "compact" ? 12 : activeLogView === "grid" ? 10 : 6) : 8}
+            count={embedded ? (activeLogView === "grid" ? 10 : 6) : 8}
             view={activeLogView}
           />
         ) : logs.length === 0 ? (
@@ -1771,12 +1755,8 @@ export function MediaLogs({
           <div className="min-w-0">
             <div
               className={cn(
-                activeLogView === "compact"
-                  ? LOG_LIST_CARD_GRID_DENSE
-                  : activeLogView === "grid"
-                    ? LOG_LIST_CARD_GRID_MULTI
-                    : LOG_LIST_CARD_GRID,
-                activeLogView !== "list" && "items-start"
+                activeLogView === "grid" ? LOG_LIST_CARD_GRID_MULTI : LOG_LIST_CARD_GRID,
+                activeLogView === "grid" && "items-start"
               )}
             >
             {(mediaType === "boardgames" ? groupedLogs : logs.map((log) => ({ log, children: [] }))).map(
@@ -1789,7 +1769,7 @@ export function MediaLogs({
                 const hasExpansion =
                   Boolean(log.expansionOfExternalId) || children.length > 0 || entries.length > 0 || loading;
                 const expansion = hasExpansion
-                  ? renderExpansionParts(groupKey, entries, activeLogView, expanded, loading)
+                  ? renderExpansionParts(groupKey, entries, expanded, loading)
                   : null;
                 return (
                   <div
@@ -1798,9 +1778,7 @@ export function MediaLogs({
                       "min-h-0 min-w-0 [content-visibility:auto]",
                       activeLogView === "grid"
                         ? "[contain-intrinsic-size:auto_380px]"
-                        : activeLogView === "compact"
-                          ? "[contain-intrinsic-size:auto_220px]"
-                          : "[contain-intrinsic-size:auto_160px]"
+                        : "[contain-intrinsic-size:auto_160px]"
                     )}
                   >
                     {renderLogCard(

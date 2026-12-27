@@ -1,10 +1,9 @@
 import { Skeleton } from "@/components/ui/skeleton";
-import type { LogViewMode } from "@/lib/logViewPreference";
+import type { LogCardView } from "@/lib/logViewPreference";
 import {
   LOG_CARD_HEIGHT_EMBEDDED_COLLAPSED,
   LOG_CARD_HEIGHT_EMBEDDED_GRID_COLLAPSED,
   LOG_LIST_CARD_GRID,
-  LOG_LIST_CARD_GRID_DENSE,
   LOG_LIST_CARD_GRID_MULTI,
 } from "@/lib/logCardLayout";
 
@@ -13,32 +12,8 @@ export function MediaLogsListSkeleton({
   view = "list",
 }: {
   count?: number;
-  view?: LogViewMode;
+  view?: LogCardView;
 }) {
-  if (view === "compact") {
-    return (
-      <div className={LOG_LIST_CARD_GRID_DENSE} aria-hidden>
-        {Array.from({ length: count }, (_, i) => (
-          <div
-            key={i}
-            className="flex flex-col overflow-hidden rounded-lg border border-[var(--color-surface-border)] bg-[var(--color-dark)]"
-          >
-            <Skeleton className="aspect-[2/3] w-full rounded-none" />
-            <div className="flex flex-col gap-1.5 p-2">
-              <Skeleton className="h-3 w-full rounded" />
-              <Skeleton className="h-2.5 w-3/4 rounded" />
-              <Skeleton className="h-2.5 w-1/2 rounded" />
-            </div>
-            <div className="flex justify-end gap-1 border-t border-[var(--color-surface-border)] p-1.5">
-              <Skeleton className="h-8 w-8 rounded-lg" />
-              <Skeleton className="h-8 w-8 rounded-lg" />
-            </div>
-          </div>
-        ))}
-      </div>
-    );
-  }
-
   const gridClass = view === "grid" ? LOG_LIST_CARD_GRID_MULTI : LOG_LIST_CARD_GRID;
   const cardHeight =
     view === "grid" ? LOG_CARD_HEIGHT_EMBEDDED_GRID_COLLAPSED : LOG_CARD_HEIGHT_EMBEDDED_COLLAPSED;

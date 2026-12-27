@@ -43,6 +43,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Drawer, DrawerContent, DrawerFooter } from "@/components/ui/drawer";
 import { useIsMobile } from "@/hooks/useMediaQuery";
 import { useLogViewPreference } from "@/hooks/useLogViewPreference";
+import { toLogCardView } from "@/lib/logViewPreference";
 import { openMountedLibraryFilters } from "@/lib/libraryFiltersRequest";
 import {
   MediaLogs,
@@ -736,7 +737,7 @@ export function Dashboard() {
           </button>
           {libraryView === "logs" && (
             <CardViewChips
-              value={logView === "grid" ? "grid" : "list"}
+              value={toLogCardView(logView)}
               onChange={setLogView}
             />
           )}
@@ -779,11 +780,9 @@ export function Dashboard() {
             mediaType={selectedCategory}
             embedded
             hideFiltersButton
-            hideViewSelector
             openFiltersOnMount={openFiltersOnMount}
             onFiltersOpened={clearOpenFilters}
             logView={logView}
-            onLogViewChange={setLogView}
             milestoneProgress={
               milestoneProgress?.perMedium.find((p) => p.mediaType === selectedCategory) ?? null
             }

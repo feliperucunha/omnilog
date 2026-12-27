@@ -850,7 +850,6 @@
     "searchTitlesPlaceholder": "Search {{category}}…",
     "viewLabel": "View",
     "viewList": "List",
-    "viewCompact": "Compact",
     "viewGrid": "Grid",
     "couldntLoadLogs": "Couldn't load logs",
     "updatingList": "Updating list…",
