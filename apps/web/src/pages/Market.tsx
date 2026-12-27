@@ -32,7 +32,7 @@ import { useMe } from "@/contexts/MeContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { apiFetch } from "@/lib/api";
 import { showErrorToast } from "@/lib/errorToast";
-import { LOG_LIST_CARD_GRID_DENSE } from "@/lib/logCardLayout";
+import { MARKET_LISTING_GRID } from "@/lib/logCardLayout";
 import { listStaggerItemClassName, listStaggerItemVariants, listStaggerParentProps } from "@/lib/motionPolicy";
 import { paperShadow } from "@/lib/paperShadow";
 import { cn } from "@/lib/utils";
@@ -265,7 +265,7 @@ export function Market() {
       ) : (
         <motion.div
           {...listStaggerParentProps}
-          className={cn(LOG_LIST_CARD_GRID_DENSE, "pb-4")}
+          className={cn(MARKET_LISTING_GRID, "pb-4")}
         >
           {listings.map((listing) => (
             <motion.div
