@@ -240,6 +240,7 @@ model Log {
   /// User sold / no longer has the item; optional sale proceeds in saleAmountMinor + saleCurrency
   sold           Boolean?
   matchesPlayed  Int?     // boardgames only: number of matches/sessions played
+  rewatchCount   Int?     // movies, tv, anime: times rewatched after the first watch
   averageWeight  Float?   // boardgames only: BGG / Ludopedia complexity (1–5)
   genres         String?  // JSON array of genre names (for stats and badges)
   mechanics       String?  // JSON array of board-game mechanic names (BGG / Ludopedia); optional

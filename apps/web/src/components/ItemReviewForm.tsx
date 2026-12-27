@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select } from "@/components/ui/select";
 import { NumberCombobox } from "@/components/ui/number-combobox";
 import type { LogAffinityContext, MediaType, Log, ScopedReview } from "@geeklogs/shared";
-import { COMPLETED_STATUSES, LOG_STATUS_OPTIONS } from "@geeklogs/shared";
+import { COMPLETED_STATUSES, LOG_STATUS_OPTIONS, REWATCH_MEDIA_TYPES } from "@geeklogs/shared";
 import { getStatusLabel } from "@/lib/statusLabel";
 import { apiFetch, invalidateLogsAndItemsCache, LOG_LIMIT_REACHED_CODE } from "@/lib/api";
 import { useProgressOptions } from "@/hooks/useProgressOptions";
@@ -32,6 +32,7 @@ import {
 import { BoardGameOwnershipSwitch } from "@/components/BoardGameOwnershipSwitch";
 import { MatchLogSheet } from "@/components/MatchLogSheet";
 import { MatchesPlayedField } from "@/components/MatchesPlayedField";
+import { RewatchCountField } from "@/components/RewatchCountField";
 import { boardGameOwnershipFromBooleans, boardGameOwnershipToBooleans } from "@/lib/boardGameOwnership";
 import {
   mediaTypeHasBoardGameOnlyFields,
@@ -150,6 +151,7 @@ export function ItemReviewForm({
   const [wantToBuy, setWantToBuy] = useState(false);
   const [sold, setSold] = useState(false);
   const [matchesPlayed, setMatchesPlayed] = useState<number | "">("");
+  const [rewatchCount, setRewatchCount] = useState<number | "">("");
   const [purchaseCurrency, setPurchaseCurrency] = useState(DEFAULT_PURCHASE_CURRENCY);
   const [purchaseAmountMinor, setPurchaseAmountMinor] = useState<number | null>(null);
   const [saleCurrency, setSaleCurrency] = useState(DEFAULT_PURCHASE_CURRENCY);
@@ -201,6 +203,7 @@ export function ItemReviewForm({
   const showGameLogFields = HAS_GAME_LOG_FIELDS.includes(mediaType);
   const showWatchDates = mediaType === "tv" || mediaType === "anime";
   const showHoursToBeat = mediaType === "games";
+  const showRewatchCount = (REWATCH_MEDIA_TYPES as readonly MediaType[]).includes(mediaType);
   const showBoardGameFields = mediaTypeHasBoardGameOnlyFields(mediaType);
   const showMarketTab = mediaTypeHasMarketTab(mediaType);
   const showPurchaseAmount = mediaTypeHasPurchaseAmount(mediaType);
@@ -247,6 +250,7 @@ export function ItemReviewForm({
             ? (log.status === "played" ? 1 : log.status === "plan to play" ? 0 : "")
             : "";
           setMatchesPlayed(log.matchesPlayed != null ? log.matchesPlayed : defaultMatches);
+          setRewatchCount(log.rewatchCount ?? "");
           setPurchaseCurrency(
             normalizeCurrencyCode(log.purchaseCurrency) ??
               normalizeCurrencyCode(meRef.current?.defaultPurchaseCurrency) ??
@@ -276,6 +280,7 @@ export function ItemReviewForm({
           setWantToBuy(false);
           setSold(false);
           setMatchesPlayed(showBoardGameFields ? 1 : "");
+          setRewatchCount("");
           setPurchaseCurrency(
             normalizeCurrencyCode(meRef.current?.defaultPurchaseCurrency) ??
               DEFAULT_PURCHASE_CURRENCY
@@ -532,6 +537,7 @@ export function ItemReviewForm({
       if (showBoardGameFields) {
         payload.matchesPlayed = toNum(matchesPlayed);
       }
+      if (showRewatchCount) payload.rewatchCount = toNum(rewatchCount);
       if (showPurchaseAmount) {
         const includePurchase = spendFieldsIncludePurchase(showCollectionOwnership, own, sold);
         if (!includePurchase || purchaseAmountMinor == null) {
@@ -596,6 +602,7 @@ export function ItemReviewForm({
               wantToBuy === (myLog.wantToBuy ?? false) &&
               sold === (myLog.sold ?? false))) &&
           (!showBoardGameFields || toNum(matchesPlayed) === (myLog.matchesPlayed ?? null)) &&
+          (!showRewatchCount || toNum(rewatchCount) === (myLog.rewatchCount ?? null)) &&
           (!showPurchaseAmount ||
             (() => {
               const includePurchase = spendFieldsIncludePurchase(showCollectionOwnership, own, sold);
@@ -1116,6 +1123,20 @@ export function ItemReviewForm({
                   {t("itemReviewForm.matchesPlayed")}
                 </Label>
                 <MatchesPlayedField value={matchesPlayed} onChange={setMatchesPlayed} disabled={saving} />
+              </div>
+            )}
+            {showRewatchCount && (
+              <div className="space-y-2">
+                <Label htmlFor="item-review-rewatch-count" className="text-sm text-[var(--color-lightest)]">
+                  {t("itemReviewForm.rewatchCount")}
+                </Label>
+                <RewatchCountField
+                  id="item-review-rewatch-count"
+                  value={rewatchCount}
+                  onChange={setRewatchCount}
+                  disabled={saving}
+                />
+                <p className="text-xs text-[var(--color-light)]">{t("itemReviewForm.rewatchCountHint")}</p>
               </div>
             )}
 

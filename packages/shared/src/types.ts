@@ -18,6 +18,9 @@ export const MEDIA_TYPES = [
 export const SPEND_TRACKED_MEDIA_TYPES = ["games", "boardgames", "books", "manga", "comics"] as const;
 export type SpendTrackedMediaType = (typeof SPEND_TRACKED_MEDIA_TYPES)[number];
 
+/** Categories with a rewatch counter. */
+export const REWATCH_MEDIA_TYPES = ["movies", "tv", "anime"] as const;
+
 export type MediaType = (typeof MEDIA_TYPES)[number];
 
 /** Narrow a string to MediaType; returns "movies" if not a valid media type. */
@@ -372,6 +375,8 @@ export interface Log {
   sold: boolean | null;
   /** Boardgames only: number of matches/sessions played. */
   matchesPlayed: number | null;
+  /** Movies, TV, anime: times rewatched after the first watch. */
+  rewatchCount?: number | null;
   /** Genre names (for stats and badges). Stored when logging. */
   genres: string[] | null;
   /** Board games: mechanic names from BGG / Ludopedia when logging. */
@@ -449,6 +454,8 @@ export interface CreateLogInput {
   sold?: boolean | null;
   /** Board games only: number of matches/sessions played. */
   matchesPlayed?: number | null;
+  /** Movies, TV, anime: times rewatched after the first watch. */
+  rewatchCount?: number | null;
   /** Optional purchase amount (minor units); requires purchaseCurrency for eligible media types. */
   purchaseAmountMinor?: number | null;
   purchaseCurrency?: string | null;
@@ -514,6 +521,8 @@ export interface UpdateLogInput {
   wantToBuy?: boolean | null;
   /** Board games only: number of matches/sessions played. */
   matchesPlayed?: number | null;
+  /** Movies, TV, anime: times rewatched after the first watch. */
+  rewatchCount?: number | null;
   purchaseAmountMinor?: number | null;
   purchaseCurrency?: string | null;
 }

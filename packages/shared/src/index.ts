@@ -78,6 +78,7 @@ export { decodeHtmlEntities } from "./htmlEntities.js";
 export {
   MEDIA_TYPES,
   SPEND_TRACKED_MEDIA_TYPES,
+  REWATCH_MEDIA_TYPES,
   toMediaType,
   BOARD_GAME_PROVIDERS,
   LIST_TYPES,
