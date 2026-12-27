@@ -86,9 +86,17 @@ import {
   setCached,
   invalidateByPrefix,
   markStaleByPrefix,
+  whenPersistedCacheReady,
 } from "./cache.js";
 import { combineAbortSignals, isAbortError, isCallerAborted } from "./abortUtils.js";
 import { shouldUseLowPriorityLane, withLowPriorityGetSlot, type FetchPriority } from "./fetchQueue.js";
+import {
+  beginRouteRequest,
+  currentRouteScopeKey,
+  dropOnRouteAbort,
+  isRouteNavigationAbort,
+  RouteNavigationAbortError,
+} from "./routeRequestScope.js";
 
 import { clearAuthSession, getItemSync } from "./storage.js";
 import { isPublicAuthPath } from "./authSession.js";
@@ -256,8 +264,22 @@ const RETRYABLE_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 const MAX_FETCH_ATTEMPTS = 4;
 const RETRY_BACKOFF_MS = [2000, 4500, 9000] as const;
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 function isRetryableAfterError(err: unknown, callerSignal?: AbortSignal): boolean {
@@ -344,6 +366,12 @@ export interface ApiFetchOptions extends RequestInit {
   skipAuthRedirect?: boolean;
   /** Low-priority GETs wait behind a small concurrency lane (prefetch / cache warm). */
   priority?: FetchPriority;
+  /**
+   * "route" (default for GETs): cancelled when the user leaves the route segment that started it.
+   * "global": app-wide reads (session, profile, shared caches) that must finish regardless of route.
+   * Mutations are never route-scoped.
+   */
+  scope?: "route" | "global";
 }
 
 export function seedCachedGet<T>(path: string, data: T, ttlMs: number = DEFAULT_TTL_MS): void {
@@ -361,6 +389,7 @@ async function performSingleFetchAttempt<T>(
     maxAttempts: _m,
     skipAuthRedirect,
     priority: _p,
+    scope: _s,
     signal: callerSignal,
     ...fetchOptions
   } = options ?? {};
@@ -438,57 +467,102 @@ async function performSingleFetchAttempt<T>(
     return JSON.parse(text) as T;
   } catch (err) {
     clearTimeout(timeoutId);
-    if (err instanceof Error) throw err;
+    if (err instanceof Error || isAbortError(err)) throw err;
     throw new Error(MSG.offline);
   }
 }
 
+/** Prefetches hold off until the API has answered once, so they don't pile onto a cold start. */
+const LOW_PRIORITY_AWAKE_WAIT_MS = 20_000;
+const LOW_PRIORITY_TIMEOUT_MS = 25_000;
+const LOW_PRIORITY_MAX_ATTEMPTS = 2;
+
+function waitForApiAwake(signal: AbortSignal | undefined): Promise<void> {
+  if (firstApiOutcomeFired) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      firstApiSuccessListeners.delete(done);
+      firstApiErrorListeners.delete(done);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, LOW_PRIORITY_AWAKE_WAIT_MS);
+    firstApiSuccessListeners.add(done);
+    firstApiErrorListeners.add(done);
+    signal?.addEventListener("abort", done, { once: true });
+  });
+}
+
 async function fetchInternal<T>(path: string, options?: ApiFetchOptions): Promise<T> {
+  const method = (options?.method ?? "GET").toUpperCase();
+  const isGet = method === "GET";
+  const lowPriority = isGet && shouldUseLowPriorityLane(options?.priority);
+  const route = isGet && options?.scope !== "global" ? beginRouteRequest() : null;  const callerSignal = options?.signal ?? undefined;
+  const signal = route ? combineAbortSignals([callerSignal, route.signal]) : callerSignal;
+  const effectiveOptions: ApiFetchOptions | undefined = route ? { ...options, signal } : options;
+
   const run = async (): Promise<T> => {
-    const timeoutMs = options?.timeout ?? DEFAULT_TIMEOUT_MS;
-    const maxAttempts = Math.max(1, options?.maxAttempts ?? MAX_FETCH_ATTEMPTS);
-    const callerSignal = options?.signal ?? undefined;
-    if (callerSignal?.aborted) {
-      throw new DOMException("The operation was aborted.", "AbortError");
-    }
-    let lastError: unknown;
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      try {
-        const result = await performSingleFetchAttempt<T>(path, options, timeoutMs);
-        fireFirstApiResponseOnce();
-        return result;
-      } catch (e) {
-        lastError = e;
-        if (isCallerAborted(callerSignal, e)) {
-          throw e instanceof Error ? e : new DOMException("The operation was aborted.", "AbortError");
-        }
-        const canRetry = attempt < maxAttempts - 1 && isRetryableAfterError(e, callerSignal);
-        if (!canRetry) {
-          fireFirstApiErrorFromCaught(e);
-          if (isAbortError(e)) {
-            throw new Error(MSG.tookTooLong);
-          }
-          throw e;
-        }
-        const delayMs = RETRY_BACKOFF_MS[attempt] ?? RETRY_BACKOFF_MS[RETRY_BACKOFF_MS.length - 1];
-        await sleep(delayMs);
-        if (callerSignal?.aborted) {
-          throw new DOMException("The operation was aborted.", "AbortError");
-        }
-      }
-    }
-    fireFirstApiErrorFromCaught(lastError);
-    if (isAbortError(lastError)) {
-      throw new Error(MSG.tookTooLong);
-    }
-    throw lastError;
+    if (lowPriority) await waitForApiAwake(signal);
+    const timeoutMs = options?.timeout ?? (lowPriority ? LOW_PRIORITY_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
+    const maxAttempts = Math.max(
+      1,
+      options?.maxAttempts ?? (lowPriority ? LOW_PRIORITY_MAX_ATTEMPTS : MAX_FETCH_ATTEMPTS)
+    );
+    return runAttempts<T>(path, effectiveOptions, signal, timeoutMs, maxAttempts);
   };
 
-  const method = (options?.method ?? "GET").toUpperCase();
-  if (method === "GET" && shouldUseLowPriorityLane(options?.priority)) {
-    return withLowPriorityGetSlot(run);
+  try {
+    return await (lowPriority ? withLowPriorityGetSlot(run) : run());
+  } catch (err) {
+    if (route?.signal.aborted && !callerSignal?.aborted) throw new RouteNavigationAbortError();
+    throw err;
+  } finally {
+    route?.end();
   }
-  return run();
+}
+
+async function runAttempts<T>(
+  path: string,
+  options: ApiFetchOptions | undefined,
+  callerSignal: AbortSignal | undefined,
+  timeoutMs: number,
+  maxAttempts: number
+): Promise<T> {
+  if (callerSignal?.aborted) {
+    throw new DOMException("The operation was aborted.", "AbortError");
+  }
+  let lastError: unknown;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const result = await performSingleFetchAttempt<T>(path, options, timeoutMs);
+      fireFirstApiResponseOnce();
+      return result;
+    } catch (e) {
+      lastError = e;
+      if (isCallerAborted(callerSignal, e)) {
+        throw e instanceof Error ? e : new DOMException("The operation was aborted.", "AbortError");
+      }
+      const canRetry = attempt < maxAttempts - 1 && isRetryableAfterError(e, callerSignal);
+      if (!canRetry) {
+        fireFirstApiErrorFromCaught(e);
+        if (isAbortError(e)) {
+          throw new Error(MSG.tookTooLong);
+        }
+        throw e;
+      }
+      const delayMs = RETRY_BACKOFF_MS[attempt] ?? RETRY_BACKOFF_MS[RETRY_BACKOFF_MS.length - 1];
+      await sleep(delayMs, callerSignal);
+      if (callerSignal?.aborted) {
+        throw new DOMException("The operation was aborted.", "AbortError");
+      }
+    }
+  }
+  fireFirstApiErrorFromCaught(lastError);
+  if (isAbortError(lastError)) {
+    throw new Error(MSG.tookTooLong);
+  }
+  throw lastError;
 }
 
 async function performSinglePublicFetchAttempt<T>(path: string, options?: RequestInit): Promise<T> {
@@ -565,7 +639,7 @@ export async function apiFetch<T>(
   path: string,
   options?: ApiFetchOptions
 ): Promise<T> {
-  return fetchInternal<T>(path, options);
+  return dropOnRouteAbort(fetchInternal<T>(path, options));
 }
 
 const rawApiBase = (): string => {
@@ -644,7 +718,14 @@ export async function downloadFile(blob: Blob, filename: string): Promise<void> 
  * Pass ttlMs to control how long the response is cached (default 2 minutes).
  * Mutations should call invalidateLogsAndItemsCache() so subsequent cached reads are fresh.
  */
-export async function apiFetchCached<T>(
+export function apiFetchCached<T>(
+  path: string,
+  options?: ApiFetchOptions & { ttlMs?: number }
+): Promise<T> {
+  return dropOnRouteAbort(fetchCachedInternal<T>(path, options));
+}
+
+async function fetchCachedInternal<T>(
   path: string,
   options?: ApiFetchOptions & { ttlMs?: number }
 ): Promise<T> {
@@ -652,11 +733,12 @@ export async function apiFetchCached<T>(
   if (method !== "GET") {
     return fetchInternal<T>(path, options);
   }
+  const revision = cacheRevision;
+  await whenPersistedCacheReady();
   const cached = getCached<T>(method, path);
   if (cached !== undefined) return cached;
   const ttlMs = options?.ttlMs ?? DEFAULT_TTL_MS;
   const { ttlMs: _ttl, ...fetchOpts } = options ?? {};
-  const revision = cacheRevision;
   const data = await fetchInternal<T>(path, fetchOpts);
   if (revision === cacheRevision) {
     setCached(method, path, data, ttlMs);
@@ -683,7 +765,19 @@ async function revalidateGet<T>(
 ): Promise<RevalidateResult<T>> {
   const key = `GET ${path}`;
   const existing = swrInflight.get(key);
-  if (existing) return existing as Promise<RevalidateResult<T>>;
+  if (existing) {
+    const joinedFrom = fetchOpts?.scope === "global" ? null : currentRouteScopeKey();
+    return (existing as Promise<RevalidateResult<T>>).catch((err: unknown) => {
+      // The shared request was cancelled by its original caller (or its route was left) while this
+      // caller still wants the data.
+      const routeLive = joinedFrom === null || joinedFrom === currentRouteScopeKey();
+      const cancelledByOther = isAbortError(err) && !fetchOpts?.signal?.aborted;
+      if ((isRouteNavigationAbort(err) && routeLive) || cancelledByOther) {
+        return revalidateGet<T>(path, fetchOpts, ttlMs);
+      }
+      throw err;
+    });
+  }
 
   const revision = cacheRevision;
   const promise = fetchInternal<T>(path, fetchOpts)
@@ -700,6 +794,20 @@ async function revalidateGet<T>(
   return promise;
 }
 
+/**
+ * Network GET that bypasses the cache read but shares an in-flight request with SWR readers of the
+ * same path (e.g. session validation and MeContext both loading /me at startup). Errors propagate.
+ */
+export function apiFetchFresh<T>(
+  path: string,
+  options?: ApiFetchOptions & { ttlMs?: number }
+): Promise<T> {
+  const { ttlMs, ...fetchOpts } = options ?? {};
+  return dropOnRouteAbort(
+    revalidateGet<T>(path, fetchOpts, ttlMs ?? DEFAULT_TTL_MS).then((result) => result.data)
+  );
+}
+
 export type ApiFetchSWROptions = ApiFetchOptions & {
   ttlMs?: number;
   /** When true, revalidate even if the cached entry is still within TTL. */
@@ -713,7 +821,14 @@ export type ApiFetchSWROptions = ApiFetchOptions & {
  * Stale-while-revalidate GET: returns cached data immediately when present, revalidates in background.
  * Without cache, awaits the network (callers should show loading).
  */
-export async function apiFetchSWR<T>(
+export function apiFetchSWR<T>(
+  path: string,
+  options?: ApiFetchSWROptions
+): Promise<{ data: T; fromCache: boolean }> {
+  return dropOnRouteAbort(fetchSWRInternal<T>(path, options));
+}
+
+async function fetchSWRInternal<T>(
   path: string,
   options?: ApiFetchSWROptions
 ): Promise<{ data: T; fromCache: boolean }> {
@@ -723,6 +838,7 @@ export async function apiFetchSWR<T>(
     return { data, fromCache: false };
   }
 
+  await whenPersistedCacheReady();
   const ttlMs = options?.ttlMs ?? DEFAULT_TTL_MS;
   const { ttlMs: _ttl, revalidate, onUpdate, onRefreshing, ...fetchOpts } = options ?? {};
   const entry = getCachedEntry<T>("GET", path);

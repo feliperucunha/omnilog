@@ -42,6 +42,28 @@
         if (tc) tc.setAttribute('content', t === 'dark' ? '#10120f' : '#f3efe7');
       })();
     </script>
+    <script>
+      /* Wake a sleeping free-tier API while the JS bundle downloads. Keep in sync with getApiBase() in src/lib/api.ts. */
+      (function() {
+        try {
+          var raw = '%VITE_API_URL%';
+          var base = raw.charAt(0) === '%' || !raw ? '/api' : raw;
+          if (/^https?:/.test(base) && !/\/api$/.test(base)) base = base.replace(/\/?$/, '') + '/api';
+          if (/^https?:/.test(base)) {
+            /* Credentialed app requests and the anonymous ping use separate connection pools. */
+            ['use-credentials', 'anonymous'].forEach(function(mode) {
+              var link = document.createElement('link');
+              link.rel = 'preconnect';
+              link.href = new URL(base).origin;
+              link.crossOrigin = mode;
+              document.head.appendChild(link);
+            });
+          }
+          window.__geeklogsWakePingAt = Date.now();
+          fetch(base + '/health', { method: 'GET', credentials: 'omit', cache: 'no-store' }).catch(function() {});
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

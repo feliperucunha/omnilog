@@ -9,13 +9,20 @@ export interface SharePlayerRow {
   winner: boolean;
 }
 
+export type ShareChipIcon = "calendar" | "clock";
+
+export interface ShareMetaChip {
+  label: string;
+  icon?: ShareChipIcon;
+}
+
 export interface LogCompleteShareContent {
   title: string;
   statusLabel: string;
   statusTone: StatusTone;
   /** 0–5 in half steps, or null when ungraded. */
   stars: number | null;
-  meta: string[];
+  meta: ShareMetaChip[];
   review: string;
   footer: string;
   /** Emoji shown when there is no artwork. */
@@ -127,6 +134,40 @@ export function fitPlayerRows(total: number, room: number): { shown: number; ove
   return { shown: capacity - 1, overflow: total - (capacity - 1) };
 }
 
+export const CHIP_H = 50;
+export const CHIP_GAP = 12;
+const CHIP_ROW_GAP = 12;
+
+export function chipRowsHeight(rows: number): number {
+  return rows > 0 ? rows * CHIP_H + (rows - 1) * CHIP_ROW_GAP : 0;
+}
+
+/**
+ * Flows chips of the given widths into rows, like `flex-wrap`. Chips wider than the line are
+ * clamped to it; chips past `maxRows` are dropped.
+ */
+export function layoutChipRows(
+  widths: number[],
+  maxWidth: number,
+  maxRows: number
+): { index: number; x: number; width: number }[][] {
+  const rows: { index: number; x: number; width: number }[][] = [];
+  let x = 0;
+  for (let i = 0; i < widths.length; i++) {
+    const width = Math.min(widths[i], maxWidth);
+    const row = rows[rows.length - 1];
+    if (row && x + CHIP_GAP + width <= maxWidth) {
+      row.push({ index: i, x: x + CHIP_GAP, width });
+      x += CHIP_GAP + width;
+      continue;
+    }
+    if (rows.length >= maxRows) break;
+    rows.push([{ index: i, x: 0, width }]);
+    x = width;
+  }
+  return rows;
+}
+
 /** Band height for the free space left by the text (`textHeight` includes the review lines we want to show). */
 export function resolveShareBandHeight(
   bounds: { min: number; max: number },
@@ -146,6 +187,8 @@ interface Palette {
   bandTint: string;
   rowBg: string;
   rowBorder: string;
+  chipBg: string;
+  reviewAccent: string;
   starEmpty: string;
   fallbackA: string;
   fallbackB: string;
@@ -163,6 +206,8 @@ const PALETTES: Record<"light" | "dark", Palette> = {
     bandTint: "rgba(9,9,11,0.35)",
     rowBg: "rgba(255,255,255,0.05)",
     rowBorder: "rgba(255,255,255,0.1)",
+    chipBg: "rgba(255,255,255,0.08)",
+    reviewAccent: "rgba(126,232,223,0.6)",
     starEmpty: "rgba(255,255,255,0.18)",
     fallbackA: "#27272a",
     fallbackB: "#0f0f12",
@@ -183,6 +228,8 @@ const PALETTES: Record<"light" | "dark", Palette> = {
     bandTint: "rgba(255,255,255,0.18)",
     rowBg: "rgba(15,23,42,0.035)",
     rowBorder: "rgba(15,23,42,0.1)",
+    chipBg: "rgba(15,23,42,0.06)",
+    reviewAccent: "rgba(14,110,107,0.6)",
     starEmpty: "rgba(15,23,42,0.14)",
     fallbackA: "#e2e8f0",
     fallbackB: "#f8fafc",
@@ -270,16 +317,22 @@ const TROPHY_PATHS = [
   "M18 2H6v7a6 6 0 0 0 12 0V2Z",
 ];
 
-function drawTrophy(ctx: CanvasRenderingContext2D, x: number, y: number, size: number): void {
+/** Lucide "calendar" and "clock" (24×24 viewBox). */
+const CHIP_ICON_PATHS: Record<ShareChipIcon, string[]> = {
+  calendar: ["M8 2v4", "M16 2v4", "M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", "M3 10h18"],
+  clock: ["M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z", "M12 6v6l4 2"],
+};
+
+function drawLucide(ctx: CanvasRenderingContext2D, paths: string[], color: string, x: number, y: number, size: number): void {
   if (typeof Path2D === "undefined") return;
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(size / 24, size / 24);
-  ctx.strokeStyle = "#fbbf24";
+  ctx.strokeStyle = color;
   ctx.lineWidth = 2;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  for (const d of TROPHY_PATHS) ctx.stroke(new Path2D(d));
+  for (const d of paths) ctx.stroke(new Path2D(d));
   ctx.restore();
 }
 
@@ -351,7 +404,7 @@ export async function renderLogCompleteShareImage(input: LogCompleteShareRenderI
   // Text metrics
   const pillFont = `600 24px ${FONT_BODY}`;
   const titleFont = `600 62px ${FONT_DISPLAY}`;
-  const metaFont = `500 30px ${FONT_BODY}`;
+  const chipFont = `500 26px ${FONT_BODY}`;
   const reviewFont = `400 32px ${FONT_BODY}`;
   const footerFont = `500 28px ${FONT_BODY}`;
   const TITLE_LH = 72;
@@ -361,16 +414,24 @@ export async function renderLogCompleteShareImage(input: LogCompleteShareRenderI
     return ctx.measureText(s).width;
   };
   const titleLines = wrapText(content.title, contentW, measureWith(titleFont), 3);
-  const metaLine = content.meta.filter(Boolean).join("  ·  ");
-  const metaLines = metaLine ? wrapText(metaLine, contentW, measureWith(metaFont), 2) : [];
-  const allReview = content.review ? wrapText(content.review, contentW, measureWith(reviewFont), 200) : [];
+  const CHIP_PAD_X = 22;
+  const CHIP_ICON = 26;
+  const CHIP_ICON_GAP = 10;
+  const chips = content.meta.filter((c) => c.label.trim() !== "");
+  const chipWidths = chips.map(
+    (c) => CHIP_PAD_X * 2 + measureWith(chipFont)(c.label) + (c.icon ? CHIP_ICON + CHIP_ICON_GAP : 0)
+  );
+  const chipRows = layoutChipRows(chipWidths, contentW, 2);
+  const REVIEW_INDENT = 30;
+  const reviewW = contentW - REVIEW_INDENT;
+  const allReview = content.review ? wrapText(content.review, reviewW, measureWith(reviewFont), 200) : [];
 
   const PILL_H = 52;
   const STARS = 46;
   const FOOTER_H = 118;
   let fixedText = 44 + PILL_H + 26 + titleLines.length * TITLE_LH;
   if (content.stars != null) fixedText += 22 + STARS;
-  if (metaLines.length) fixedText += 22 + metaLines.length * 40;
+  if (chipRows.length) fixedText += 24 + chipRowsHeight(chipRows.length);
   const reviewGap = allReview.length ? 30 : 0;
   fixedText += reviewGap + 28;
 
@@ -390,7 +451,7 @@ export async function renderLogCompleteShareImage(input: LogCompleteShareRenderI
   const playerRows = playerFit.shown + (playerFit.overflow > 0 ? 1 : 0);
   const reviewRoom = textRoom(bandH) - playerRowsHeight(playerRows);
   const reviewLines = allReview.length
-    ? wrapText(content.review, contentW, measureWith(reviewFont), Math.max(0, Math.floor(reviewRoom / REVIEW_LH)))
+    ? wrapText(content.review, reviewW, measureWith(reviewFont), Math.max(0, Math.floor(reviewRoom / REVIEW_LH)))
     : [];
 
   // Artwork band
@@ -477,14 +538,32 @@ export async function renderLogCompleteShareImage(input: LogCompleteShareRenderI
     y += STARS;
   }
 
-  if (metaLines.length) {
-    y += 22;
-    ctx.font = metaFont;
-    ctx.fillStyle = p.muted;
-    for (const line of metaLines) {
-      ctx.fillText(line, contentX, y + 30);
-      y += 40;
+  if (chipRows.length) {
+    y += 24;
+    ctx.font = chipFont;
+    ctx.textBaseline = "middle";
+    for (const row of chipRows) {
+      for (const { index, x, width } of row) {
+        const chip = chips[index];
+        const left = contentX + x;
+        roundRectPath(ctx, left, y, width, CHIP_H, CHIP_H / 2);
+        ctx.fillStyle = p.chipBg;
+        ctx.fill();
+        let textX = left + CHIP_PAD_X;
+        if (chip.icon) {
+          drawLucide(ctx, CHIP_ICON_PATHS[chip.icon], p.muted, textX, y + (CHIP_H - CHIP_ICON) / 2, CHIP_ICON);
+          textX += CHIP_ICON + CHIP_ICON_GAP;
+        }
+        const textRoom = left + width - CHIP_PAD_X - textX;
+        const label = wrapText(chip.label, textRoom, measureWith(chipFont), 1)[0] ?? "";
+        ctx.font = chipFont;
+        ctx.fillStyle = p.muted;
+        ctx.fillText(label, textX, y + CHIP_H / 2 + 1);
+      }
+      y += CHIP_H + CHIP_ROW_GAP;
     }
+    y -= CHIP_ROW_GAP;
+    ctx.textBaseline = "alphabetic";
   }
 
   if (playerRows > 0) {
@@ -523,7 +602,7 @@ export async function renderLogCompleteShareImage(input: LogCompleteShareRenderI
         const midY = y + PLAYER_ROW_H / 2;
         let right = contentX + contentW - 24;
         if (row.winner) {
-          drawTrophy(ctx, right - TROPHY, midY - TROPHY / 2, TROPHY);
+          drawLucide(ctx, TROPHY_PATHS, "#fbbf24", right - TROPHY, midY - TROPHY / 2, TROPHY);
           right -= TROPHY + 14;
         }
         ctx.textBaseline = "middle";
@@ -550,10 +629,13 @@ export async function renderLogCompleteShareImage(input: LogCompleteShareRenderI
 
   if (reviewLines.length) {
     y += reviewGap;
+    roundRectPath(ctx, contentX, y + 4, 4, reviewLines.length * REVIEW_LH - 4, 2);
+    ctx.fillStyle = p.reviewAccent;
+    ctx.fill();
     ctx.font = reviewFont;
     ctx.fillStyle = p.muted;
     for (const line of reviewLines) {
-      ctx.fillText(line, contentX, y + 34);
+      ctx.fillText(line, contentX + REVIEW_INDENT, y + 34);
       y += REVIEW_LH;
     }
   }

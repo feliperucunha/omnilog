@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { useLocation } from "react-router-dom";
-import { apiFetch, ApiError, seedCachedGet } from "@/lib/api";
+import { apiFetch, apiFetchFresh, ApiError, seedCachedGet } from "@/lib/api";
 import { resetSessionLogsCacheWarm } from "@/lib/logsPageCache";
 import { setBootStep } from "@/lib/bootProgress";
 import * as storage from "@/lib/storage";
@@ -101,10 +101,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             void (async () => {
               try {
                 setBootStep("session_check");
-                const data = await apiFetch<{ user: User } & Record<string, unknown>>("/me", {
+                const data = await apiFetchFresh<{ user: User } & Record<string, unknown>>("/me", {
                   skipAuthRedirect: true,
+                  scope: "global",
                   timeout: 60_000,
                   priority: "high",
+                  ttlMs: 30_000,
                 });
                 if (cancelled) return;
                 if (data?.user) {
@@ -128,6 +130,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             setBootStep("session_check");
             const data = await apiFetch<{ user: User } & Record<string, unknown>>("/me", {
               skipAuthRedirect: true,
+              scope: "global",
               timeout: 60_000,
               priority: "high",
             });
@@ -164,6 +167,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setBootStep("session_check");
         apiFetch<{ user: User } & Record<string, unknown>>("/me", {
           skipAuthRedirect: true,
+          scope: "global",
           timeout: 60_000,
           priority: "high",
         })

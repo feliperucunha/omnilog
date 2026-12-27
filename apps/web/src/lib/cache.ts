@@ -6,7 +6,10 @@ import { loadPersistedGetCache, scheduleDeletePersistedKeysMatching, schedulePer
 
 const cache = new Map<string, { data: unknown; expiresAt: number; storedAt: number }>();
 
-void loadPersistedGetCache().then((rows) => {
+let persistedCacheLoaded = false;
+
+const persistedCacheReady: Promise<void> = loadPersistedGetCache().then((rows) => {
+  persistedCacheLoaded = true;
   const now = Date.now();
   for (const row of rows) {
     if (!row.key || cache.has(row.key)) continue;
@@ -18,7 +21,21 @@ void loadPersistedGetCache().then((rows) => {
       storedAt: row.storedAt,
     });
   }
+}, () => {
+  persistedCacheLoaded = true;
 });
+
+/**
+ * Resolves once IndexedDB entries are in memory (or after `maxWaitMs`), so a read issued during
+ * startup paints the persisted copy instead of waiting on a possibly sleeping API.
+ */
+export function whenPersistedCacheReady(maxWaitMs = 600): Promise<void> {
+  if (persistedCacheLoaded) return Promise.resolve();
+  return Promise.race([
+    persistedCacheReady,
+    new Promise<void>((resolve) => setTimeout(resolve, maxWaitMs)),
+  ]);
+}
 
 export const DEFAULT_TTL_MS = 2 * 60 * 1000;
 export const HEAVY_PAGE_TTL_MS = 30 * 60 * 1000;

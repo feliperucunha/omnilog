@@ -9,6 +9,7 @@ import {
   LOG_STATUS_OPTIONS,
   MEDIA_TYPES,
   SPEND_TRACKED_MEDIA_TYPES,
+  REWATCH_MEDIA_TYPES,
   DEFAULT_BOARD_GAME_SESSION_DURATION_HOURS,
   isBoardGameSessionDurationHours,
   decodeHtmlEntities,
@@ -49,6 +50,13 @@ function parseManualLogDate(value: string): Date | null {
 
 const optionalFloat = z.number().min(0).nullable().optional();
 
+const REWATCH_COUNT_MAX = 9999;
+const rewatchCountSchema = z.number().int().min(0).max(REWATCH_COUNT_MAX).nullable().optional();
+
+function supportsRewatchCount(mediaType: string): boolean {
+  return (REWATCH_MEDIA_TYPES as readonly string[]).includes(mediaType);
+}
+
 const genresSchema = z.array(z.string().min(1).max(80)).max(20).optional().nullable();
 const mechanicsSchema = z.array(z.string().min(1).max(80)).max(20).optional().nullable();
 const affinityContextSchema = logAffinityContextSchema.optional().nullable();
@@ -82,6 +90,7 @@ const createLogSchema = z.object({
   wantToBuy: z.boolean().nullable().optional(),
   sold: z.boolean().nullable().optional(),
   matchesPlayed: z.number().int().min(0).nullable().optional(),
+  rewatchCount: rewatchCountSchema,
   purchaseAmountMinor: z.number().int().min(0).max(999_999_999_999).nullable().optional(),
   purchaseCurrency: z
     .string()
@@ -222,6 +231,7 @@ const updateLogSchema = z.object({
   wantToBuy: z.boolean().nullable().optional(),
   sold: z.boolean().nullable().optional(),
   matchesPlayed: z.number().int().min(0).nullable().optional(),
+  rewatchCount: rewatchCountSchema,
   purchaseAmountMinor: z.number().int().min(0).max(999_999_999_999).nullable().optional(),
   purchaseCurrency: z
     .string()
@@ -1768,13 +1778,13 @@ logsRouter.get("/calendar", async (req: AuthenticatedRequest, res) => {
 /** Column keys for CSV export. When single category, only relevant columns; when all, include mediaType. */
 const EXPORT_COLUMNS_ALL: readonly string[] = [
   "mediaType", "externalId", "title", "grade", "status", "season", "episode", "chapter", "volume",
-  "startedAt", "completedAt", "contentHours", "hoursToBeat", "own", "wantToBuy", "sold", "matchesPlayed",
+  "startedAt", "completedAt", "contentHours", "hoursToBeat", "own", "wantToBuy", "sold", "matchesPlayed", "rewatchCount",
   "purchaseAmountMinor", "purchaseCurrency", "saleAmountMinor", "saleCurrency", "review", "createdAt", "updatedAt",
 ];
 const EXPORT_COLUMNS_BY_MEDIA: Record<MediaType, readonly string[]> = {
-  movies: ["externalId", "title", "grade", "status", "startedAt", "completedAt", "review", "createdAt", "updatedAt"],
-  tv: ["externalId", "title", "grade", "status", "season", "episode", "contentHours", "startedAt", "completedAt", "review", "createdAt", "updatedAt"],
-  anime: ["externalId", "title", "grade", "status", "season", "episode", "contentHours", "startedAt", "completedAt", "review", "createdAt", "updatedAt"],
+  movies: ["externalId", "title", "grade", "status", "rewatchCount", "startedAt", "completedAt", "review", "createdAt", "updatedAt"],
+  tv: ["externalId", "title", "grade", "status", "season", "episode", "rewatchCount", "contentHours", "startedAt", "completedAt", "review", "createdAt", "updatedAt"],
+  anime: ["externalId", "title", "grade", "status", "season", "episode", "rewatchCount", "contentHours", "startedAt", "completedAt", "review", "createdAt", "updatedAt"],
   books: ["externalId", "title", "grade", "status", "chapter", "volume", "pagesRead", "contentHours", "startedAt", "completedAt", "review", "createdAt", "updatedAt"],
   manga: [
     "externalId", "title", "grade", "status", "chapter", "volume", "pagesRead", "contentHours", "purchaseAmountMinor",
@@ -1815,6 +1825,7 @@ function getExportValue(
     wantToBuy: boolean | null;
     sold: boolean | null;
     matchesPlayed: number | null;
+    rewatchCount: number | null;
     averageWeight: number | null;
     review: string | null;
     createdAt: Date;
@@ -1847,6 +1858,7 @@ function getExportValue(
     case "wantToBuy": return log.wantToBuy == null ? null : log.wantToBuy ? "true" : "false";
     case "sold": return log.sold == null ? null : log.sold ? "true" : "false";
     case "matchesPlayed": return log.matchesPlayed;
+    case "rewatchCount": return log.rewatchCount;
     case "averageWeight":
       return (
         log.averageWeight ??
@@ -1999,6 +2011,7 @@ logsRouter.post("/", async (req: AuthenticatedRequest, res) => {
     wantToBuy: bodyWantToBuy,
     sold: bodySold,
     matchesPlayed: bodyMatchesPlayed,
+    rewatchCount: bodyRewatchCount,
     purchaseAmountMinor: bodyPurchaseAmountMinor,
     purchaseCurrency: bodyPurchaseCurrency,
     saleAmountMinor: bodySaleAmountMinor,
@@ -2175,6 +2188,7 @@ logsRouter.post("/", async (req: AuthenticatedRequest, res) => {
         wantToBuy?: boolean | null;
         sold?: boolean | null;
         matchesPlayed?: number | null;
+        rewatchCount?: number | null;
         averageWeight?: number | null;
         purchaseAmountMinor?: number | null;
         purchaseCurrency?: string | null;
@@ -2217,6 +2231,9 @@ logsRouter.post("/", async (req: AuthenticatedRequest, res) => {
       }
       if (bodyMatchesPlayed !== undefined && mediaType === "boardgames") {
         updateData.matchesPlayed = bodyMatchesPlayed ?? null;
+      }
+      if (bodyRewatchCount !== undefined && supportsRewatchCount(mediaType)) {
+        updateData.rewatchCount = bodyRewatchCount ?? null;
       }
       {
         const resolvedPagesRead = await resolveBookPagesRead({
@@ -2343,6 +2360,7 @@ logsRouter.post("/", async (req: AuthenticatedRequest, res) => {
             ownershipNext != null && isSpendTrackedMediaType(mediaType) ? ownershipNext.wantToBuy : null,
           sold: ownershipNext != null && isSpendTrackedMediaType(mediaType) ? ownershipNext.sold : null,
           matchesPlayed: mediaType === "boardgames" ? (bodyMatchesPlayed ?? null) : null,
+          rewatchCount: supportsRewatchCount(mediaType) ? (bodyRewatchCount ?? null) : null,
           averageWeight:
             mediaType === "boardgames"
               ? averageWeightStored ?? boardGameAverageWeightFromAffinity(affinityInput ?? null)
@@ -2888,6 +2906,7 @@ logsRouter.patch("/:id", async (req: AuthenticatedRequest, res) => {
     wantToBuy?: boolean | null;
     sold?: boolean | null;
     matchesPlayed?: number | null;
+    rewatchCount?: number | null;
     averageWeight?: number | null;
     purchaseAmountMinor?: number | null;
     purchaseCurrency?: string | null;
@@ -2971,6 +2990,9 @@ logsRouter.patch("/:id", async (req: AuthenticatedRequest, res) => {
   }
   if (parsed.data.matchesPlayed !== undefined && logMediaType === "boardgames") {
     data.matchesPlayed = parsed.data.matchesPlayed ?? null;
+  }
+  if (parsed.data.rewatchCount !== undefined && supportsRewatchCount(logMediaType)) {
+    data.rewatchCount = parsed.data.rewatchCount ?? null;
   }
   if (parsed.data.purchaseAmountMinor !== undefined || parsed.data.purchaseCurrency !== undefined) {
     const pn = normalizePurchaseFields(

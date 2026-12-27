@@ -1,7 +1,7 @@
 import { readFile } from "fs/promises";
 import path from "path";
 import { fileURLToPath } from "url";
-import { SPEND_TRACKED_MEDIA_TYPES } from "@geeklogs/shared";
+import { IN_PROGRESS_STATUSES, SPEND_TRACKED_MEDIA_TYPES } from "@geeklogs/shared";
 import { prisma } from "./prisma.js";
 import { logSpendStatsDateWhereHalfOpen } from "./purchaseFields.js";
 import { rollupHoursFromCompletedLogs, type CompletedLogForHours } from "./completedLogHours.js";
@@ -9,55 +9,21 @@ import { attachBoardGameSessionHours } from "./boardGameSessionHours.js";
 import { buildBoardGameMatchStatsWhere } from "./statsCategoryMetrics.js";
 import { isSmtpConfigured, sendMonthlyDigestEmail } from "./email.js";
 import { APP_SETTING_KEYS, getAppSettingValue, upsertAppSettingValue } from "./appSettings.js";
+import { formatDigestMonthLabel, normalizeDigestLocale } from "./digestI18n.js";
 import {
-  type DigestLocale,
-  digestCopy,
-  formatDigestMonthLabel,
-  normalizeDigestLocale,
-} from "./digestI18n.js";
+  DIGEST_IN_PROGRESS_LIMIT,
+  countActiveDays,
+  summarizeCompletedLogs,
+  toDigestTitleRef,
+  type DigestTitleRef,
+  type UserDigestStats,
+} from "./monthlyDigestSummary.js";
+import { buildDigestHtml, buildDigestText, digestSubject } from "./monthlyDigestTemplate.js";
+
+export type { UserDigestStats } from "./monthlyDigestSummary.js";
 
 /** Embedded logo: same CID in HTML img and nodemailer attachment. */
 export const DIGEST_LOGO_CID = "geeklogs-logo@geeklogs";
-
-/** Same decimal rules as apps/web/src/lib/moneyInput.ts (keep in sync for display). */
-const DECIMALS: Record<string, number> = {
-  BHD: 3,
-  IQD: 3,
-  JOD: 3,
-  KWD: 3,
-  LYD: 3,
-  OMR: 3,
-  TND: 3,
-  JPY: 0,
-  KRW: 0,
-  VND: 0,
-  CLP: 0,
-  PYG: 0,
-  RWF: 0,
-  UGX: 0,
-  VUV: 0,
-  XAF: 0,
-  XOF: 0,
-  XPF: 0,
-};
-
-function currencyMinorDecimals(currency: string): number {
-  return DECIMALS[currency.toUpperCase()] ?? 2;
-}
-
-function formatMinorAsCurrency(minor: number, currency: string): string {
-  const d = currencyMinorDecimals(currency);
-  const major = minor / 10 ** d;
-  return new Intl.NumberFormat("en-US", { style: "currency", currency: currency.toUpperCase() }).format(major);
-}
-
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 export type DigestPeriod = {
   start: Date;
@@ -88,59 +54,56 @@ export function getPreviousCalendarMonthUtc(now: Date = new Date()): DigestPerio
 
 const BOARDGAMES_MEDIA = "boardgames" as const;
 
-export type UserDigestStats = {
-  logsAdded: number;
-  completedCount: number;
-  reviewsCount: number;
-  totalHours: number;
-  logsWithPositiveHours: number;
-  /** Totals per ISO 4217 currency code (minor units summed). */
-  spendByCurrency: Record<string, number>;
-  /** BoardGameMatch rows with playedAt in the digest window (own logs + tagged on others' logs). */
-  boardGameSessionsLogged: number;
-  /** Logs with mediaType boardgames and completedAt in the window. */
-  boardGamesCompleted: number;
-  /** Logs with mediaType boardgames and createdAt in the window. */
-  boardGamesAdded: number;
-};
+const HOURS_LOG_SELECT = {
+  id: true,
+  completedAt: true,
+  contentHours: true,
+  startedAt: true,
+  mediaType: true,
+  hoursToBeat: true,
+  matchesPlayed: true,
+  pagesRead: true,
+} as const;
+
+async function rollupHours(logs: CompletedLogForHours[]) {
+  return rollupHoursFromCompletedLogs(await attachBoardGameSessionHours(logs));
+}
 
 export async function computeUserDigestStats(userId: string, period: DigestPeriod): Promise<UserDigestStats> {
   const { start, endExclusive } = period;
+  const window = { gte: start, lt: endExclusive };
+  const previousStart = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() - 1, 1));
+  const yearStart = new Date(Date.UTC(start.getUTCFullYear(), 0, 1));
+  const inProgressWhere = { userId, status: { in: [...IN_PROGRESS_STATUSES] } };
 
   const [
-    logsAdded,
-    completedCount,
+    addedLogs,
     reviewsCount,
     completedLogs,
+    previousCompletedLogs,
+    yearToDateCompleted,
     purchaseLogs,
-    boardGameSessionsLogged,
-    boardGamesCompleted,
-    boardGamesAdded,
+    boardGameMatches,
+    inProgressCount,
+    inProgressLogs,
   ] = await Promise.all([
-    prisma.log.count({
-      where: { userId, createdAt: { gte: start, lt: endExclusive } },
+    prisma.log.findMany({
+      where: { userId, createdAt: window },
+      select: { createdAt: true, mediaType: true },
     }),
     prisma.log.count({
-      where: { userId, completedAt: { gte: start, lt: endExclusive } },
-    }),
-    prisma.log.count({
-      where: {
-        userId,
-        grade: { not: null },
-        updatedAt: { gte: start, lt: endExclusive },
-      },
+      where: { userId, grade: { not: null }, updatedAt: window },
     }),
     prisma.log.findMany({
-      where: { userId, completedAt: { gte: start, lt: endExclusive } },
-      select: {
-        id: true,
-        completedAt: true,
-        contentHours: true,
-        startedAt: true,
-        mediaType: true,
-        hoursToBeat: true,
-        matchesPlayed: true,
-      },
+      where: { userId, completedAt: window },
+      select: { ...HOURS_LOG_SELECT, title: true, externalId: true, image: true, grade: true, genres: true },
+    }),
+    prisma.log.findMany({
+      where: { userId, completedAt: { gte: previousStart, lt: start } },
+      select: HOURS_LOG_SELECT,
+    }),
+    prisma.log.count({
+      where: { userId, completedAt: { gte: yearStart, lt: endExclusive } },
     }),
     prisma.log.findMany({
       where: {
@@ -148,34 +111,27 @@ export async function computeUserDigestStats(userId: string, period: DigestPerio
         purchaseAmountMinor: { not: null },
         purchaseCurrency: { not: null },
         mediaType: { in: [...SPEND_TRACKED_MEDIA_TYPES] },
-        AND: [logSpendStatsDateWhereHalfOpen({ gte: start, lt: endExclusive })],
+        AND: [logSpendStatsDateWhereHalfOpen(window)],
       },
       select: { purchaseAmountMinor: true, purchaseCurrency: true },
     }),
-    prisma.boardGameMatch.count({
-      where: buildBoardGameMatchStatsWhere(userId, {
-        playedAtWhere: { playedAt: { gte: start, lt: endExclusive } },
-      }),
+    prisma.boardGameMatch.findMany({
+      where: buildBoardGameMatchStatsWhere(userId, { playedAtWhere: { playedAt: window } }),
+      select: { playedAt: true },
     }),
-    prisma.log.count({
-      where: {
-        userId,
-        mediaType: BOARDGAMES_MEDIA,
-        completedAt: { gte: start, lt: endExclusive },
-      },
-    }),
-    prisma.log.count({
-      where: {
-        userId,
-        mediaType: BOARDGAMES_MEDIA,
-        createdAt: { gte: start, lt: endExclusive },
-      },
+    prisma.log.count({ where: inProgressWhere }),
+    prisma.log.findMany({
+      where: inProgressWhere,
+      orderBy: { updatedAt: "desc" },
+      take: DIGEST_IN_PROGRESS_LIMIT,
+      select: { title: true, mediaType: true, externalId: true, image: true },
     }),
   ]);
 
-  const hoursRollup = rollupHoursFromCompletedLogs(
-    (await attachBoardGameSessionHours(completedLogs)) as CompletedLogForHours[]
-  );
+  const [completedHours, previousHours] = await Promise.all([
+    rollupHours(completedLogs),
+    rollupHours(previousCompletedLogs),
+  ]);
 
   const spendByCurrency: Record<string, number> = {};
   for (const row of purchaseLogs) {
@@ -186,180 +142,31 @@ export async function computeUserDigestStats(userId: string, period: DigestPerio
   }
 
   return {
-    logsAdded,
-    completedCount,
+    logsAdded: addedLogs.length,
+    completedCount: completedLogs.length,
     reviewsCount,
-    totalHours: hoursRollup.totalHours,
-    logsWithPositiveHours: hoursRollup.logsWithPositiveHours,
+    totalHours: completedHours.totalHours,
+    logsWithPositiveHours: completedHours.logsWithPositiveHours,
     spendByCurrency,
-    boardGameSessionsLogged,
-    boardGamesCompleted,
-    boardGamesAdded,
+    boardGameSessionsLogged: boardGameMatches.length,
+    boardGamesCompleted: completedLogs.filter((l) => l.mediaType === BOARDGAMES_MEDIA).length,
+    boardGamesAdded: addedLogs.filter((l) => l.mediaType === BOARDGAMES_MEDIA).length,
+    activeDays: countActiveDays([
+      ...addedLogs.map((l) => l.createdAt),
+      ...completedLogs.map((l) => l.completedAt),
+      ...boardGameMatches.map((m) => m.playedAt),
+    ]),
+    previous: { completedCount: previousCompletedLogs.length, totalHours: previousHours.totalHours },
+    yearToDateCompleted,
+    completed: summarizeCompletedLogs(completedLogs),
+    inProgress: {
+      count: inProgressCount,
+      items: inProgressLogs.flatMap((l): DigestTitleRef[] => {
+        const ref = toDigestTitleRef(l);
+        return ref ? [ref] : [];
+      }),
+    },
   };
-}
-
-type EmailPalette = {
-  cardBg: string;
-  outerBg: string;
-  text: string;
-  muted: string;
-  border: string;
-  accent: string;
-  statBg: string;
-};
-
-function paletteForEmail(theme: "light" | "dark"): EmailPalette {
-  if (theme === "dark") {
-    return {
-      cardBg: "#18181b",
-      outerBg: "#09090b",
-      text: "#fafafa",
-      muted: "#a1a1aa",
-      border: "#27272a",
-      accent: "#818cf8",
-      statBg: "#18181b",
-    };
-  }
-  return {
-    cardBg: "#ffffff",
-    outerBg: "#f4f4f5",
-    text: "#18181b",
-    muted: "#71717a",
-    border: "#e4e4e7",
-    accent: "#6366f1",
-    statBg: "#fafafa",
-  };
-}
-
-function buildDigestHtml(params: {
-  displayName: string;
-  monthLabel: string;
-  stats: UserDigestStats;
-  logoImgTag: string;
-  appOrigin: string;
-  locale: DigestLocale;
-  emailTheme: "light" | "dark";
-}): string {
-  const { displayName, monthLabel, stats, logoImgTag, appOrigin, locale, emailTheme } = params;
-  const copy = digestCopy(locale);
-  const safeName = escapeHtml(displayName);
-  const spendLines = Object.entries(stats.spendByCurrency)
-    .filter(([, v]) => v > 0)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([cur, minor]) => formatMinorAsCurrency(minor, cur))
-    .join(" · ");
-  const spendBlock = spendLines.length > 0 ? spendLines : "—";
-
-  const p = paletteForEmail(emailTheme);
-  const lang = locale === "pt-BR" ? "pt-BR" : locale;
-
-  return `<!DOCTYPE html>
-<html lang="${lang}">
-<head><meta charset="utf-8"/><meta name="viewport" content="width=device-width"/><title>Geeklogs — ${escapeHtml(monthLabel)}</title></head>
-<body style="margin:0;padding:0;background:${p.outerBg};font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:${p.text};">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:${p.outerBg};padding:24px 12px;">
-    <tr>
-      <td align="center">
-        <table role="presentation" width="100%" style="max-width:560px;background:${p.cardBg};border-radius:12px;border:1px solid ${p.border};overflow:hidden;">
-          <tr>
-            <td style="padding:28px 24px 8px;text-align:center;">
-              ${logoImgTag}
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:8px 24px 4px;text-align:center;">
-              <p style="margin:0;font-size:13px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:${p.muted};">${escapeHtml(copy.monthlyRecapKicker)}</p>
-              <h1 style="margin:8px 0 0;font-size:22px;line-height:1.25;font-weight:700;color:${p.text};">${escapeHtml(monthLabel)}</h1>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:16px 24px 8px;">
-              <p style="margin:0;font-size:15px;line-height:1.5;color:${p.text};">${escapeHtml(copy.greeting(displayName))}</p>
-              <p style="margin:12px 0 0;font-size:15px;line-height:1.55;color:${p.muted};">${escapeHtml(copy.intro)}</p>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:8px 20px 20px;">
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:separate;border-spacing:0 8px;">
-                ${statRow(copy.newLogs, String(stats.logsAdded), p)}
-                ${statRow(copy.completed, String(stats.completedCount), p)}
-                ${statRow(copy.reviewsSaved, String(stats.reviewsCount), p)}
-                ${statRow(copy.contentHours, stats.totalHours === 0 ? "0" : String(stats.totalHours), p)}
-                ${statRow(copy.boardGamesAdded, String(stats.boardGamesAdded), p)}
-                ${statRow(copy.boardGamesCompleted, String(stats.boardGamesCompleted), p)}
-                ${statRow(copy.boardGameMatchesLogged, String(stats.boardGameSessionsLogged), p)}
-                <tr>
-                  <td style="padding:14px 16px;background:${p.statBg};border-radius:10px;border:1px solid ${p.border};">
-                    <p style="margin:0 0 4px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:${p.muted};">${escapeHtml(copy.purchaseTotal)}</p>
-                    <p style="margin:0;font-size:18px;font-weight:700;color:${p.text};">${escapeHtml(spendBlock)}</p>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:0 24px 24px;text-align:center;">
-              <a href="${escapeHtml(appOrigin)}/dashboard" style="display:inline-block;padding:12px 22px;background:${p.accent};color:#ffffff;text-decoration:none;border-radius:10px;font-size:14px;font-weight:600;">${escapeHtml(copy.openApp)}</a>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:0 24px 28px;">
-              <p style="margin:0;font-size:12px;line-height:1.5;color:${p.muted};text-align:center;">${escapeHtml(copy.footer)}</p>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>`;
-}
-
-function statRow(label: string, value: string, p: EmailPalette): string {
-  return `<tr>
-    <td style="padding:14px 16px;background:${p.statBg};border-radius:10px;border:1px solid ${p.border};">
-      <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
-        <tr>
-          <td style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:${p.muted};">${escapeHtml(label)}</td>
-          <td align="right" style="font-size:20px;font-weight:700;color:${p.accent};">${escapeHtml(value)}</td>
-        </tr>
-      </table>
-    </td>
-  </tr>`;
-}
-
-function buildDigestText(params: {
-  displayName: string;
-  monthLabel: string;
-  stats: UserDigestStats;
-  appOrigin: string;
-  locale: DigestLocale;
-}): string {
-  const { displayName, monthLabel, stats, appOrigin, locale } = params;
-  const copy = digestCopy(locale);
-  const spendLines = Object.entries(stats.spendByCurrency)
-    .filter(([, v]) => v > 0)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([cur, minor]) => formatMinorAsCurrency(minor, cur))
-    .join(" · ");
-  const lines = [
-    copy.greeting(displayName),
-    "",
-    copy.textYourRecap(monthLabel),
-    `- ${copy.newLogs}: ${stats.logsAdded}`,
-    `- ${copy.completed}: ${stats.completedCount}`,
-    `- ${copy.reviewsSaved}: ${stats.reviewsCount}`,
-    `- ${copy.contentHours}: ${stats.totalHours}`,
-    `- ${copy.boardGamesAdded}: ${stats.boardGamesAdded}`,
-    `- ${copy.boardGamesCompleted}: ${stats.boardGamesCompleted}`,
-    `- ${copy.boardGameMatchesLogged}: ${stats.boardGameSessionsLogged}`,
-    `- ${copy.textPurchaseLine}: ${spendLines || "—"}`,
-    "",
-    `${copy.openApp}: ${appOrigin}/dashboard`,
-    "",
-    copy.textReceiving,
-  ];
-  return lines.join("\n");
 }
 
 function appOriginForDigest(): string {
@@ -435,18 +242,17 @@ export async function sendDigestForUser(
     ? `<img src="cid:${DIGEST_LOGO_CID}" alt="Geeklogs" width="120" style="display:block;margin:0 auto;max-width:120px;height:auto;border:0;"/>`
     : `<div style="font-size:22px;font-weight:700;letter-spacing:-0.02em;color:${emailTheme === "dark" ? "#fafafa" : "#18181b"};">Geeklogs</div>`;
 
-  const html = buildDigestHtml({
+  const templateParams = {
     displayName,
     monthLabel,
+    periodYear: period.start.getUTCFullYear(),
     stats,
-    logoImgTag,
     appOrigin,
     locale,
-    emailTheme,
-  });
-  const text = buildDigestText({ displayName, monthLabel, stats, appOrigin, locale });
-  const copy = digestCopy(locale);
-  const subject = `${copy.subjectPrefix} — ${monthLabel}`;
+  };
+  const html = buildDigestHtml({ ...templateParams, logoImgTag, emailTheme });
+  const text = buildDigestText(templateParams);
+  const subject = digestSubject({ monthLabel, stats, locale });
 
   const attachments = logoBuffer
     ? [{ filename: "logo.png", content: logoBuffer, cid: DIGEST_LOGO_CID }]

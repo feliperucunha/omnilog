@@ -34,6 +34,7 @@ export function applyProfileVisibilityToPublicLog(
     out.volume = null;
     out.pagesRead = null;
     out.gamePlatform = null;
+    out.rewatchCount = null;
   }
   if (!visibility.showCompletionTime) {
     out.startedAt = null;
