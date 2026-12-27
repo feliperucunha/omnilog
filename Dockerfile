@@ -1,6 +1,4 @@
-FROM node:20-bookworm-slim AS builder
-
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates openssl && rm -rf /var/lib/apt/lists/*
+FROM node:20-bookworm AS builder
 
 RUN corepack enable && corepack prepare pnpm@9.14.2 --activate
 
@@ -21,9 +19,7 @@ COPY . .
 
 RUN pnpm run heroku-build
 
-FROM node:20-bookworm-slim AS runner
-
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates openssl && rm -rf /var/lib/apt/lists/*
+FROM node:20-bookworm AS runner
 
 WORKDIR /app
 
