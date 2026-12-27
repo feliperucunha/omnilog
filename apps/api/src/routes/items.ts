@@ -26,9 +26,31 @@ import {
 } from "../lib/responseCache.js";
 import { createRouteTimer } from "../lib/routeTiming.js";
 import { withAnimeMangaTitlePreference } from "../lib/animeMangaItemTitle.js";
+import { getAnimeSequelEdges } from "../services/anilist.js";
 
 export const itemsRouter = Router();
 itemsRouter.use(optionalAuthMiddleware);
+
+const ANIME_RELATIONS_MAX_IDS = 200;
+
+/** GET /items/anime-relations?ids=1,2,3 — sequel/prequel links between the given MAL ids. */
+itemsRouter.get("/anime-relations", async (req, res) => {
+  const raw = typeof req.query.ids === "string" ? req.query.ids : "";
+  const ids = raw
+    .split(",")
+    .map((id) => id.trim())
+    .filter((id) => /^\d{1,10}$/.test(id))
+    .slice(0, ANIME_RELATIONS_MAX_IDS);
+  if (ids.length === 0) {
+    res.json({ edges: [] });
+    return;
+  }
+  try {
+    res.json({ edges: await getAnimeSequelEdges(ids) });
+  } catch {
+    res.json({ edges: [] });
+  }
+});
 
 async function getUserKeys(userId: string) {
   const user = await prisma.user.findUnique({

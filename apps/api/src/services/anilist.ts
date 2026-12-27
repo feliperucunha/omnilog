@@ -281,3 +281,77 @@ export async function getMangaByIdAnilist(
 ): Promise<ItemDetail | null> {
   return getMediaDetailAnilist(id, "MANGA", preference);
 }
+
+const ANIME_RELATIONS_BATCH = 50;
+const ANIME_RELATIONS_TTL_MS = 24 * 60 * 60 * 1000;
+const ANIME_RELATIONS_CACHE_MAX = 5000;
+const animeRelationsCache = new Map<string, { sequels: string[]; prequels: string[]; at: number }>();
+
+type AnilistRelationRow = {
+  idMal?: number | null;
+  relations?: {
+    edges?: Array<{ relationType?: string | null; node?: { idMal?: number | null; type?: string | null } | null }> | null;
+  } | null;
+};
+
+/**
+ * Direct sequel/prequel links between anime, keyed by MAL id (the id stored on anime logs).
+ * Returns `[prequelId, sequelId]` pairs; ids without links (or unknown to AniList) contribute nothing.
+ */
+export async function getAnimeSequelEdges(malIds: string[]): Promise<Array<[string, string]>> {
+  const now = Date.now();
+  const ids = [...new Set(malIds.filter((id) => /^\d+$/.test(id)))];
+  const missing = ids.filter((id) => {
+    const hit = animeRelationsCache.get(id);
+    return !hit || now - hit.at > ANIME_RELATIONS_TTL_MS;
+  });
+
+  const query = `query ($ids: [Int], $perPage: Int) {
+    Page(page: 1, perPage: $perPage) {
+      media(idMal_in: $ids, type: ANIME) {
+        idMal
+        relations { edges { relationType(version: 2) node { idMal type } } }
+      }
+    }
+  }`;
+  for (let i = 0; i < missing.length; i += ANIME_RELATIONS_BATCH) {
+    const batch = missing.slice(i, i + ANIME_RELATIONS_BATCH);
+    const data = await anilistGraphql<{ Page?: { media?: AnilistRelationRow[] } }>(query, {
+      ids: batch.map(Number),
+      perPage: ANIME_RELATIONS_BATCH,
+    }).catch(() => null);
+    if (!data) continue;
+    const found = new Set<string>();
+    for (const row of data.Page?.media ?? []) {
+      if (row.idMal == null) continue;
+      const id = String(row.idMal);
+      found.add(id);
+      const sequels: string[] = [];
+      const prequels: string[] = [];
+      for (const edge of row.relations?.edges ?? []) {
+        const other = edge.node?.idMal;
+        if (other == null || edge.node?.type !== "ANIME") continue;
+        if (edge.relationType === "SEQUEL") sequels.push(String(other));
+        else if (edge.relationType === "PREQUEL") prequels.push(String(other));
+      }
+      animeRelationsCache.set(id, { sequels, prequels, at: now });
+    }
+    for (const id of batch) {
+      if (!found.has(id)) animeRelationsCache.set(id, { sequels: [], prequels: [], at: now });
+    }
+  }
+  while (animeRelationsCache.size > ANIME_RELATIONS_CACHE_MAX) {
+    const oldest = animeRelationsCache.keys().next().value;
+    if (oldest === undefined) break;
+    animeRelationsCache.delete(oldest);
+  }
+
+  const edges = new Map<string, [string, string]>();
+  for (const id of ids) {
+    const hit = animeRelationsCache.get(id);
+    if (!hit) continue;
+    for (const sequel of hit.sequels) edges.set(`${id}>${sequel}`, [id, sequel]);
+    for (const prequel of hit.prequels) edges.set(`${prequel}>${id}`, [prequel, id]);
+  }
+  return [...edges.values()];
+}
