@@ -1,6 +1,6 @@
-FROM public.ecr.aws/docker/library/node:20-bookworm AS builder
+FROM public.ecr.aws/docker/library/node:26-bookworm AS builder
 
-RUN corepack enable && corepack prepare pnpm@9.14.2 --activate
+RUN npm install -g pnpm@9.14.2
 
 WORKDIR /app
 
@@ -19,7 +19,7 @@ COPY . .
 
 RUN pnpm run heroku-build
 
-FROM public.ecr.aws/docker/library/node:20-bookworm AS runner
+FROM public.ecr.aws/docker/library/node:26-bookworm AS runner
 
 WORKDIR /app
 
