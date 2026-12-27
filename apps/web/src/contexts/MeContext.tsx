@@ -91,6 +91,7 @@ export function MeProvider({ children }: { children: ReactNode }) {
     try {
       const { data } = await apiFetchSWR<MeResponse>("/me", {
         ttlMs: 30_000,
+        scope: "global",
         skipAuthRedirect: true,
         priority: "high",
       });

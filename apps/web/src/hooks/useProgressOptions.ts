@@ -60,7 +60,10 @@ export function useProgressOptions(
 
     let request = inflight.get(cacheKey);
     if (!request) {
-      request = apiFetchCached<ProgressOptions>(path, { ttlMs: PROGRESS_OPTIONS_TTL_MS }).finally(() => {
+      request = apiFetchCached<ProgressOptions>(path, {
+        ttlMs: PROGRESS_OPTIONS_TTL_MS,
+        scope: "global",
+      }).finally(() => {
         inflight.delete(cacheKey);
       });
       inflight.set(cacheKey, request);

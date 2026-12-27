@@ -1,4 +1,4 @@
-import { Suspense, lazy, type ComponentType } from "react";
+import { Suspense, lazy, useLayoutEffect, type ComponentType } from "react";
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useMe } from "@/contexts/MeContext";
@@ -15,6 +15,7 @@ import { PublicProfileLayout } from "@/layouts/PublicProfileLayout";
 import { Landing } from "@/pages/Landing";
 import { isCapacitorNative } from "@/lib/androidOverlayBack";
 import { getUnauthenticatedEntryPath } from "@/lib/unauthenticatedEntry";
+import { enterRouteScope } from "@/lib/routeRequestScope";
 const CHUNK_RELOAD_ONCE_KEY = "geeklogs_chunk_reload_once";
 
 const isChunkLoadError = (error: unknown): boolean => {
@@ -125,9 +126,18 @@ const AdminOnlyRoute = ({ children }: { children: React.ReactNode }) => {
   return <>{children}</>;
 };
 
+function RouteRequestScope() {
+  const { pathname } = useLocation();
+  useLayoutEffect(() => {
+    enterRouteScope(pathname);
+  }, [pathname]);
+  return null;
+}
+
 export default function App() {
   return (
     <>
+      <RouteRequestScope />
       <RequireOnboarded>
         <InvalidApiKeyProvider>
         <Routes>

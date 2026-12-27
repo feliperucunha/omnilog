@@ -3,6 +3,8 @@ import { getApiBase } from "@/lib/api";
 
 const CONFIG_RETRY_DELAY_MS = 3_000;
 const CONFIG_MAX_ATTEMPTS = 8;
+/** index.html already pinged /health this recently; skip the duplicate. */
+const EARLY_PING_FRESH_MS = 30_000;
 
 /**
  * Always GETs /api/health once on load to start waking sleep-prone hosts (e.g. free tier).
@@ -20,7 +22,8 @@ export function ApiWakePing() {
       void fetch(`${base}/health`, { method: "GET", credentials: "omit" });
     };
 
-    pingHealth();
+    const earlyPingAt = (window as Window & { __geeklogsWakePingAt?: number }).__geeklogsWakePingAt;
+    if (earlyPingAt == null || Date.now() - earlyPingAt > EARLY_PING_FRESH_MS) pingHealth();
 
     void (async () => {
       const intervalMsFromPayload = (data: { intervalMs?: number }): number =>

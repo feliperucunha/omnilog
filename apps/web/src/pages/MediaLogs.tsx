@@ -63,6 +63,7 @@ import {
 import { useLocale } from "@/contexts/LocaleContext";
 import { useLogComplete } from "@/contexts/LogCompleteContext";
 import { useAuth } from "@/contexts/AuthContext";
+import { useWindowEventWhileVisible } from "@/contexts/KeptPaneContext";
 import { useMe } from "@/contexts/MeContext";
 import { getApiKeyProviderForMediaType } from "@/lib/apiKeyForMediaType";
 import { skipApiKeyMissingUi } from "@/lib/featureFlags";
@@ -548,19 +549,18 @@ export function MediaLogs({
       .catch(() => setMilestoneProgressFetched(null));
   }, [readOnly, milestoneProgressProp, mediaType, me]);
 
-  useEffect(() => {
-    if (readOnly || milestoneProgressProp != null || !me) return;
-    const refetch = () => {
+  useWindowEventWhileVisible(
+    LOGS_INVALIDATED_EVENT,
+    () => {
       apiFetch<{ perMedium: CategoryMilestoneProgress[] }>("/me/milestones/progress")
         .then((res) => {
           const forMedia = res.perMedium?.find((p) => p.mediaType === mediaType) ?? null;
           setMilestoneProgressFetched(forMedia);
         })
         .catch(() => setMilestoneProgressFetched(null));
-    };
-    window.addEventListener(LOGS_INVALIDATED_EVENT, refetch);
-    return () => window.removeEventListener(LOGS_INVALIDATED_EVENT, refetch);
-  }, [readOnly, milestoneProgressProp, mediaType, me]);
+    },
+    !readOnly && milestoneProgressProp == null && Boolean(me)
+  );
 
   const EPISODE_TYPES: MediaType[] = ["tv", "anime"];
   const CHAPTER_TYPES: MediaType[] = ["manga"];
@@ -903,19 +903,18 @@ export function MediaLogs({
   fetchLogsRef.current = fetchLogs;
   const skipLogsInvalidatedRefetchRef = useRef(false);
 
-  useEffect(() => {
-    if (publicUserId) return;
-    const onInvalidated = () => {
+  useWindowEventWhileVisible(
+    LOGS_INVALIDATED_EVENT,
+    () => {
       fetchStatusCounts();
       if (skipLogsInvalidatedRefetchRef.current) {
         skipLogsInvalidatedRefetchRef.current = false;
         return;
       }
       fetchLogsRef.current(true);
-    };
-    window.addEventListener(LOGS_INVALIDATED_EVENT, onInvalidated);
-    return () => window.removeEventListener(LOGS_INVALIDATED_EVENT, onInvalidated);
-  }, [publicUserId, fetchStatusCounts]);
+    },
+    !publicUserId
+  );
 
   useEffect(() => {
     if (!infiniteScrollEnabled) return;

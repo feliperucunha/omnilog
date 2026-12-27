@@ -66,6 +66,7 @@ import { itemDetailPath } from "@/lib/itemRoutes";
 import { useLocale, type Locale } from "@/contexts/LocaleContext";
 import { usePageTitle } from "@/contexts/PageTitleContext";
 import { useVisibleMediaTypes } from "@/contexts/VisibleMediaTypesContext";
+import { useWindowEventWhileVisible } from "@/contexts/KeptPaneContext";
 import { logStatusBadgeClass, logStatusBorderClass } from "@/lib/logStatusColors";
 import {
   FINISHED_STATUSES,
@@ -1468,15 +1469,11 @@ export function Statistics() {
       .finally(() => setSummaryByMonthLoading(false));
   }, [isPro, tzOffsetMinutes, statsMediaQuery]);
 
-  useEffect(() => {
-    const onLogsInvalidated = () => {
-      void fetchGamePlatformStats();
-      void fetchHallOfFame();
-      void fetchLogs();
-    };
-    window.addEventListener(LOGS_INVALIDATED_EVENT, onLogsInvalidated);
-    return () => window.removeEventListener(LOGS_INVALIDATED_EVENT, onLogsInvalidated);
-  }, [fetchGamePlatformStats, fetchHallOfFame, fetchLogs]);
+  useWindowEventWhileVisible(LOGS_INVALIDATED_EVENT, () => {
+    void fetchGamePlatformStats();
+    void fetchHallOfFame();
+    void fetchLogs();
+  });
 
   const recapCategoryOptions = useMemo(
     () => [
