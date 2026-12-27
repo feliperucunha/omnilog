@@ -1,13 +1,24 @@
-# Render Blueprint – API service (monorepo)
-# Deploy from repo root. Set env vars in Render dashboard (DATABASE_URL, JWT_SECRET, WEB_ORIGIN, etc.).
+# Render Blueprint – API service (monorepo), built from the root Dockerfile.
 # DATABASE_URL must include ?pgbouncer=true when using Supabase Transaction pooler (port 6543).
+# Secrets marked sync: false are prompted for when the Blueprint is first created; add the
+# remaining API keys (TMDB, IGDB, Stripe, SMTP, ...) in the dashboard under Environment.
 services:
   - type: web
     name: geeklogs-api
-    runtime: node
-    # Build from repo root so pnpm workspace + turbo work
-    buildCommand: pnpm install && pnpm run build --filter=@geeklogs/api...
-    startCommand: node apps/api/dist/index.js
+    runtime: docker
+    plan: free
+    region: virginia
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: WEB_ORIGIN
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
